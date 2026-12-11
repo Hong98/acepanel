@@ -73,3 +73,9 @@ If AcePanel is useful to you, please consider [sponsoring us](https://github.com
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=acepanel/panel&type=date&legend=top-left&sealed_token=A7PSvKwCQys65o30bBWFVq0j-xWQ7q0kkPMbHsRTelnAZTLIVnCIIS18tyeO0LeMqQ4fsyoN1oPeM9dPIHpa1x03AV47vz7Q880xdcO7CH-y6qzXLCMO6g" />
  </picture>
 </a>
+
+## Changelog
+
+### v3.3.14-vi.1 — 2026-12-12
+- Bổ sung ngôn ngữ tiếng Việt (`vi_VN`) đầy đủ cho giao diện frontend, backend, thông báo kiểm tra dữ liệu và các trang mặc định/báo lỗi.
+

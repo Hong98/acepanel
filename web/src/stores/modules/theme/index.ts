@@ -1,5 +1,16 @@
 import type { GlobalTheme, GlobalThemeOverrides, NDateLocale, NLocale } from 'naive-ui'
-import { darkTheme, dateEnUS, dateZhCN, dateZhTW, enUS, lightTheme, zhCN, zhTW } from 'naive-ui'
+import {
+  darkTheme,
+  dateEnUS,
+  dateViVN,
+  dateZhCN,
+  dateZhTW,
+  enUS,
+  lightTheme,
+  viVN,
+  zhCN,
+  zhTW,
+} from 'naive-ui'
 
 import { darkThemeOverrides, lightThemeOverrides, mobileThemeOverrides } from '@/design'
 
@@ -11,6 +22,7 @@ const locales: Record<string, { locale: NLocale; dateLocale: NDateLocale }> = {
   en: { locale: enUS, dateLocale: dateEnUS },
   zh_CN: { locale: zhCN, dateLocale: dateZhCN },
   zh_TW: { locale: zhTW, dateLocale: dateZhTW },
+  vi_VN: { locale: viVN, dateLocale: dateViVN },
 }
 
 export const useThemeStore = defineStore('theme', {

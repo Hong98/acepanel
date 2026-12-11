@@ -398,6 +398,8 @@ func (r *websiteRepo) Create(ctx context.Context, req *request.WebsiteCreate) (*
 		index, err = embed.WebsiteFS.ReadFile(filepath.Join("website", "index_zh_CN.html"))
 	case "zh_TW":
 		index, err = embed.WebsiteFS.ReadFile(filepath.Join("website", "index_zh_TW.html"))
+	case "vi_VN":
+		index, err = embed.WebsiteFS.ReadFile(filepath.Join("website", "index_vi_VN.html"))
 	default:
 		index, err = embed.WebsiteFS.ReadFile(filepath.Join("website", "index.html"))
 	}
@@ -423,6 +425,8 @@ func (r *websiteRepo) Create(ctx context.Context, req *request.WebsiteCreate) (*
 			notFound, _ = embed.WebsiteFS.ReadFile(filepath.Join("website", "404_zh_CN.html"))
 		case "zh_TW":
 			notFound, _ = embed.WebsiteFS.ReadFile(filepath.Join("website", "404_zh_TW.html"))
+		case "vi_VN":
+			notFound, _ = embed.WebsiteFS.ReadFile(filepath.Join("website", "404_vi_VN.html"))
 		default:
 			notFound, _ = embed.WebsiteFS.ReadFile(filepath.Join("website", "404.html"))
 		}

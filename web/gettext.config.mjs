@@ -6,7 +6,7 @@ export default {
   output: {
     path: './src/locales',
     potPath: './frontend.pot',
-    locales: ['en', 'zh_CN', 'zh_TW'],
+    locales: ['en', 'zh_CN', 'zh_TW', 'vi_VN'],
     linguas: false
   }
 }

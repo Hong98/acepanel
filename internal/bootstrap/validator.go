@@ -25,6 +25,8 @@ func NewValidator(conf *config.Config, db *gorm.DB, t *gotext.Locale) *validator
 		opts = append(opts, validator.WithTranslation(translations.ZhHans()))
 	case "zh_TW":
 		opts = append(opts, validator.WithTranslation(translations.ZhHant()))
+	case "vi_VN":
+		opts = append(opts, validator.WithTranslation(rule.ValidatorTranslationsVi()))
 	}
 
 	return validator.MustNew(opts...)
