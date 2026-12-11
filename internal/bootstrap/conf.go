@@ -32,6 +32,9 @@ func initGlobal(conf *config.Config) error {
 	if app.Root == "" {
 		app.Root = "/opt/ace"
 	}
+	if conf.App.Locale == "" {
+		conf.App.Locale = "vi_VN"
+	}
 	app.Locale = conf.App.Locale
 
 	// 初始化时区

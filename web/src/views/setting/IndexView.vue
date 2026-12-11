@@ -40,7 +40,7 @@ const { data: model } = useRequest(setting.list, {
   initialData: {
     name: '',
     channel: 'stable',
-    locale: 'en',
+    locale: 'vi_VN',
     port: 8888,
     entrance: '',
     entrance_error: '418',

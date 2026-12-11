@@ -1,7 +1,7 @@
 app:
   debug: false
   key: a-long-string-with-32-characters
-  locale: zh_CN
+  locale: vi_VN
   timezone: Asia/Shanghai
   root: /opt/ace
   api_endpoint: api.acepanel.net

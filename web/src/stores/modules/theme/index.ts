@@ -36,10 +36,10 @@ export const useThemeStore = defineStore('theme', {
       return this.isMobile ? { ...base, ...mobileThemeOverrides } : base
     },
     naiveLocale(): NLocale {
-      return locales[this.locale]?.locale ?? enUS
+      return locales[this.locale]?.locale ?? viVN
     },
     naiveDateLocale(): NDateLocale {
-      return locales[this.locale]?.dateLocale ?? dateEnUS
+      return locales[this.locale]?.dateLocale ?? dateViVN
     },
   },
   actions: {

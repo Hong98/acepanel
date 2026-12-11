@@ -76,6 +76,9 @@ If AcePanel is useful to you, please consider [sponsoring us](https://github.com
 
 ## Changelog
 
+### v3.3.14-vi.2 — 2026-12-12
+- Đặt tiếng Việt (`vi_VN`) làm ngôn ngữ mặc định cho cả backend và giao diện frontend.
+
 ### v3.3.14-vi.1 — 2026-12-12
 - Bổ sung ngôn ngữ tiếng Việt (`vi_VN`) đầy đủ cho giao diện frontend, backend, thông báo kiểm tra dữ liệu và các trang mặc định/báo lỗi.
 

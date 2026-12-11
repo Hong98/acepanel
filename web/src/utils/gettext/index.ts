@@ -11,7 +11,7 @@ export const locales = {
 
 export const gettext: any = vue3Gettext({
   availableLanguages: locales,
-  defaultLanguage: 'zh_CN',
+  defaultLanguage: 'vi_VN',
   translations: translations,
   silent: true,
 })
