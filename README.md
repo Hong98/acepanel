@@ -76,6 +76,9 @@ If AcePanel is useful to you, please consider [sponsoring us](https://github.com
 
 ## Changelog
 
+### v3.3.14-vi.4 — 2026-12-13
+- Gộp cập nhật phụ thuộc mới nhất từ repo gốc `acepanel/panel` (#1966), giữ nguyên toàn bộ tùy chỉnh tiếng Việt và bản sửa lỗi trước đó.
+
 ### v3.3.14-vi.3 — 2026-12-12
 - Khắc phục lỗi nhận diện trạng thái cài đặt extension PHP (kiểm tra đồng thời theo cấu hình `php.ini` và `php -m`, tránh báo chưa cài dù đã cấu hình trong `php.ini`).
 
