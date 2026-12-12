@@ -76,6 +76,9 @@ If AcePanel is useful to you, please consider [sponsoring us](https://github.com
 
 ## Changelog
 
+### v3.3.14-vi.3 — 2026-12-12
+- Khắc phục lỗi nhận diện trạng thái cài đặt extension PHP (kiểm tra đồng thời theo cấu hình `php.ini` và `php -m`, tránh báo chưa cài dù đã cấu hình trong `php.ini`).
+
 ### v3.3.14-vi.2 — 2026-12-12
 - Đặt tiếng Việt (`vi_VN`) làm ngôn ngữ mặc định cho cả backend và giao diện frontend.
 

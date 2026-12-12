@@ -49,7 +49,9 @@ const {
 })
 
 watch(currentTab, (val) => {
-  if (val === 'config') {
+  if (val === 'modules') {
+    refreshModules()
+  } else if (val === 'config') {
     refreshConfig()
   } else if (val === 'fpm-config') {
     refreshFpmConfig()
@@ -67,7 +69,11 @@ const { data: slowLog } = useRequest(php.slowLog(slug), {
 const { data: load } = useRequest(php.load(slug), {
   initialData: [],
 })
-const { data: modules } = useRequest(php.modules(slug), {
+const {
+  data: modules,
+  loading: modulesLoading,
+  send: refreshModules,
+} = useRequest(php.modules(slug), {
   initialData: [],
 })
 const { data: processes, send: refreshProcesses } = useRequest(php.processes(slug), {
@@ -306,7 +312,7 @@ const handleSaveComposerMirror = async () => {
             striped
             remote
             :scroll-x="1000"
-            :loading="false"
+            :loading="modulesLoading"
             :columns="moduleColumns"
             :data="modules"
             :row-key="(row: any) => row.slug"

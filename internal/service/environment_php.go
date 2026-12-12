@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -269,17 +270,28 @@ func (s *EnvironmentPHPService) ModuleList(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	raw, err := shell.Execf(r.Context(), "%s -m", s.phpPath(version, "bin/php"))
-	if err != nil {
-		Error(w, http.StatusInternalServerError, "%v", err)
+	phpBin := s.phpPath(version, "bin/php")
+	iniPath := s.phpPath(version, "etc/php.ini")
+
+	var raw string
+	var execErr error
+	if io.Exists(iniPath) {
+		raw, execErr = shell.Execf(r.Context(), "'%s' -c '%s' -m", phpBin, iniPath)
+	} else {
+		raw, execErr = shell.Execf(r.Context(), "'%s' -m", phpBin)
+	}
+
+	iniContent, iniErr := io.Read(iniPath)
+	if execErr != nil && iniErr != nil {
+		Error(w, http.StatusInternalServerError, "%v", execErr)
 		return
 	}
 
-	// 已加载的模块在 php -m 的输出里各占一行
-	loaded := strings.Split(raw, "\n")
+	loaded := parseLoadedPHPModules(raw)
+	configured := parseINIPHPModules(iniContent)
 	modules := s.modules(version)
 	for i := range modules {
-		modules[i].Installed = slices.Contains(loaded, modules[i].Slug)
+		modules[i].Installed = isPHPModuleInstalled(modules[i].Slug, loaded, configured)
 	}
 
 	s.log.Info(s.t.Get("php module list viewed"), slog.String("type", biz.OperationTypeEnvironment), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.Uint64("version", uint64(version)))
@@ -1089,4 +1101,96 @@ func (s *EnvironmentPHPService) composerMirror() string {
 	}
 
 	return ""
+}
+
+// parseLoadedPHPModules 解析 php -m 输出中的已加载模块名（统一小写）
+func parseLoadedPHPModules(raw string) map[string]struct{} {
+	loaded := make(map[string]struct{})
+	for line := range strings.SplitSeq(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "[") {
+			continue
+		}
+		loaded[strings.ToLower(line)] = struct{}{}
+	}
+	return loaded
+}
+
+// parseINIPHPModules 解析 php.ini 中未注释的 extension / zend_extension 声明
+func parseINIPHPModules(ini string) map[string]struct{} {
+	configured := make(map[string]struct{})
+	for line := range strings.SplitSeq(ini, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "[") {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		if key != "extension" && key != "zend_extension" {
+			continue
+		}
+		val = stripINIInlineComment(val)
+		val = strings.TrimSpace(val)
+		val = strings.Trim(val, `"'`)
+		if val == "" {
+			continue
+		}
+		name := strings.ToLower(path.Base(val))
+		name = strings.TrimSuffix(name, ".so")
+		if name != "" {
+			configured[name] = struct{}{}
+		}
+	}
+	return configured
+}
+
+func stripINIInlineComment(val string) string {
+	var quote byte
+	for i := 0; i < len(val); i++ {
+		ch := val[i]
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == ';' {
+			return val[:i]
+		}
+	}
+	return val
+}
+
+func isPHPModuleInstalled(slug string, loaded, configured map[string]struct{}) bool {
+	key := strings.ToLower(slug)
+	if _, ok := loaded[key]; ok {
+		return true
+	}
+	if _, ok := configured[key]; ok {
+		return true
+	}
+
+	switch key {
+	case "zend opcache":
+		_, ok := configured["opcache"]
+		return ok
+	case "ioncube loader":
+		if _, ok := loaded["the ioncube php loader"]; ok {
+			return true
+		}
+		for name := range configured {
+			if strings.HasPrefix(name, "ioncube_loader") {
+				return true
+			}
+		}
+	}
+
+	return false
 }
