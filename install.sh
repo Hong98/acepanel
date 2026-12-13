@@ -144,15 +144,16 @@ EOF
 chmod 644 "${SERVICE_FILE}"
 systemctl daemon-reload
 
-open_all_ports() {
+setup_firewall() {
   local panel_port=""
   if [[ -f "${STORAGE_DIR}/config.yml" ]]; then
     panel_port="$(grep -E '^[[:space:]]*port:[[:space:]]*' "${STORAGE_DIR}/config.yml" | head -n1 | awk '{print $2}' || true)"
   fi
 
-  echo "==> Bật tường lửa hệ thống và mở các cổng cần thiết + toàn bộ cổng..."
+  echo "==> Bật tường lửa hệ thống và mở các cổng 22, 80, 443${panel_port:+, ${panel_port}}..."
   if command -v ufw >/dev/null 2>&1; then
-    ufw default allow incoming >/dev/null 2>&1 || true
+    ufw default deny incoming >/dev/null 2>&1 || true
+    ufw default allow outgoing >/dev/null 2>&1 || true
     ufw allow 22/tcp >/dev/null 2>&1 || true
     ufw allow 80/tcp >/dev/null 2>&1 || true
     ufw allow 443/tcp >/dev/null 2>&1 || true
@@ -176,27 +177,7 @@ open_all_ports() {
         firewall-cmd --permanent --add-port="${panel_port}/tcp" >/dev/null 2>&1 || true
         firewall-cmd --permanent --add-port="${panel_port}/udp" >/dev/null 2>&1 || true
       fi
-      firewall-cmd --permanent --add-port=1-65535/tcp >/dev/null 2>&1 || true
-      firewall-cmd --permanent --add-port=1-65535/udp >/dev/null 2>&1 || true
       firewall-cmd --reload >/dev/null 2>&1 || true
-    fi
-  fi
-
-  if command -v iptables >/dev/null 2>&1; then
-    iptables -P INPUT ACCEPT 2>/dev/null || true
-    iptables -P FORWARD ACCEPT 2>/dev/null || true
-    iptables -P OUTPUT ACCEPT 2>/dev/null || true
-    if iptables -S INPUT 2>/dev/null | grep -qE "DROP|REJECT"; then
-      iptables -I INPUT 1 -j ACCEPT 2>/dev/null || true
-    fi
-  fi
-
-  if command -v ip6tables >/dev/null 2>&1; then
-    ip6tables -P INPUT ACCEPT 2>/dev/null || true
-    ip6tables -P FORWARD ACCEPT 2>/dev/null || true
-    ip6tables -P OUTPUT ACCEPT 2>/dev/null || true
-    if ip6tables -S INPUT 2>/dev/null | grep -qE "DROP|REJECT"; then
-      ip6tables -I INPUT 1 -j ACCEPT 2>/dev/null || true
     fi
   fi
 }
@@ -204,13 +185,13 @@ open_all_ports() {
 if [[ ! -f "${STORAGE_DIR}/panel.db" ]]; then
   echo "==> Khởi tạo cấu hình và cơ sở dữ liệu lần đầu..."
   "${CLI_BIN}" init
-  open_all_ports
+  setup_firewall
   "${CLI_BIN}" sync || true
   systemctl enable --now acepanel
   echo "==> Cài đặt hoàn tất! Thông tin đăng nhập:"
   "${CLI_BIN}" info
 else
-  open_all_ports
+  setup_firewall
   systemctl enable --now acepanel
   systemctl restart acepanel
   echo "==> Cập nhật AcePanel ${TAG} hoàn tất!"
