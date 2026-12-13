@@ -10,8 +10,9 @@ import (
 )
 
 type API struct {
-	panelVersion string
-	client       *resty.Client
+	panelVersion   string
+	client         *resty.Client
+	releaseBaseURL string
 }
 
 func NewAPI(panelVersion, locale string, url ...string) *API {
@@ -40,8 +41,9 @@ func NewAPI(panelVersion, locale string, url ...string) *API {
 	client.SetQueryParam("locale", locale)
 
 	return &API{
-		panelVersion: panelVersion,
-		client:       client,
+		panelVersion:   panelVersion,
+		client:         client,
+		releaseBaseURL: "https://api.github.com/repos/Hong98/panel/releases",
 	}
 }
 

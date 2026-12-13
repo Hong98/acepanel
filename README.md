@@ -76,6 +76,10 @@ If AcePanel is useful to you, please consider [sponsoring us](https://github.com
 
 ## Changelog
 
+### v3.3.14-vi.5 — 2026-12-13
+- Bổ sung script cài đặt độc lập `install.sh` cho Linux (`amd64`/`arm64`) không phụ thuộc `helper.sh` gốc.
+- Chuyển nguồn kiểm tra và tải bản cập nhật panel sang GitHub Releases của `Hong98/panel`.
+
 ### v3.3.14-vi.4 — 2026-12-13
 - Gộp cập nhật phụ thuộc mới nhất từ repo gốc `acepanel/panel` (#1966), giữ nguyên toàn bộ tùy chỉnh tiếng Việt và bản sửa lỗi trước đó.
 

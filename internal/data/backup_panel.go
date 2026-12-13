@@ -411,15 +411,6 @@ func (r *backupRepo) finishUpdate(ctx context.Context, version string) error {
 	panelDir := filepath.Join(app.Root, "panel")
 	serviceFile := "/etc/systemd/system/acepanel.service"
 
-	// 更新 service 文件
-	tmpService := serviceFile + ".new"
-	if _, err := shell.Execf(ctx, `wget -O %s https://%s/acepanel.service`, tmpService, r.conf.App.DownloadEndpoint); err == nil {
-		_, _ = shell.Execf(ctx, `sed -i "s|/opt/ace|%s|g" %s`, app.Root, tmpService)
-		if out, _ := shell.Execf(ctx, "grep -c ExecStart %s", tmpService); strings.TrimSpace(out) != "0" {
-			_ = io.Mv(ctx, tmpService, serviceFile) // 同在 /etc/systemd/system → 同分区 rename
-		}
-	}
-	_ = io.Remove(tmpService)
 	if !io.Exists(serviceFile) {
 		return errors.New(r.t.Get("panel service file is missing"))
 	}
@@ -429,10 +420,7 @@ func (r *backupRepo) finishUpdate(ctx context.Context, version string) error {
 	}
 	_, _ = shell.Execf(ctx, "systemctl daemon-reload")
 
-	// 执行后置脚本
-	_, _ = shell.Execf(ctx, "curl -sSLm 10 --fail --retry 3 https://%s/auto_update.sh | bash", r.conf.App.DownloadEndpoint)
-
-	// 后置脚本之后再写版本号
+	// 写入版本号
 	if err := r.setting.Set(biz.SettingKeyVersion, version); err != nil {
 		return err
 	}

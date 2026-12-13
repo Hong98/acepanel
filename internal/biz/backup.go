@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/go-version"
@@ -240,8 +241,16 @@ func (uc *BackupUsecase) LatestPanel() (*PanelRelease, error) {
 
 	release := &PanelRelease{Version: latest.Version}
 	if download := collect.First(latest.Downloads); download != nil {
-		release.URL = fmt.Sprintf("https://%s%s", uc.conf.App.DownloadEndpoint, download.URL)
-		release.Checksum = fmt.Sprintf("https://%s%s", uc.conf.App.DownloadEndpoint, download.Checksum)
+		if strings.HasPrefix(download.URL, "http://") || strings.HasPrefix(download.URL, "https://") {
+			release.URL = download.URL
+		} else {
+			release.URL = fmt.Sprintf("https://%s%s", uc.conf.App.DownloadEndpoint, download.URL)
+		}
+		if strings.HasPrefix(download.Checksum, "http://") || strings.HasPrefix(download.Checksum, "https://") {
+			release.Checksum = download.Checksum
+		} else {
+			release.Checksum = fmt.Sprintf("https://%s%s", uc.conf.App.DownloadEndpoint, download.Checksum)
+		}
 	}
 
 	return release, nil
@@ -255,20 +264,24 @@ func (uc *BackupUsecase) PanelChangelog() (*api.Versions, error) {
 
 // CurrentPanelChangelog 取运行中版本自身的更新日志，上游没有这个版本（如开发版）时为空
 func (uc *BackupUsecase) CurrentPanelChangelog() (*api.Versions, error) {
-	current, err := version.NewVersion(app.Version)
-	if err != nil {
+	if _, err := version.NewVersion(app.Version); err != nil {
 		return nil, err
 	}
 
-	// 上游按类型分开列出版本，预发布版只在 beta 里
-	versions, err := uc.cache.FetchVersions(lo.Ternary(current.Prerelease() == "", "stable", "beta"))
-	if err != nil {
-		return nil, err
+	for _, ch := range []string{"stable", "beta"} {
+		versions, err := uc.cache.FetchVersions(ch)
+		if err != nil {
+			return nil, err
+		}
+		matched := lo.Filter(*versions, func(item api.Version, _ int) bool {
+			return item.Version == app.Version
+		})
+		if len(matched) > 0 {
+			return &matched, nil
+		}
 	}
 
-	return new(lo.Filter(*versions, func(item api.Version, _ int) bool {
-		return item.Version == app.Version
-	})), nil
+	return &api.Versions{}, nil
 }
 
 func (uc *BackupUsecase) UpdatePanel(ctx context.Context, release *PanelRelease, progress func(string)) error {
