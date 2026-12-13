@@ -63,6 +63,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.
 
 ## Changelog
 
+### v3.3.14.10 — 2026-12-13
+- Sửa lỗi đổi ngôn ngữ bị kẹt cache: gọi `setCurrent` ngay khi lưu và chờ tiến trình panel khởi động lại xong mới tự động tải lại trang.
+
 ### v3.3.14.9 — 2026-12-13
 - Gộp cập nhật phụ thuộc frontend mới nhất từ repo gốc `acepanel/panel` (#1967), giữ nguyên toàn bộ tùy chỉnh hiện có.
 

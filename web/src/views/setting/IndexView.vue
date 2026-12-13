@@ -9,6 +9,7 @@ import { useGettext } from 'vue3-gettext'
 
 import setting from '@/api/panel/setting'
 import { usePermissionStore, useThemeStore } from '@/stores'
+import { setCurrent } from '@/utils'
 import CreateModal from '@/views/setting/CreateModal.vue'
 import SettingBase from '@/views/setting/SettingBase.vue'
 import SettingSafe from '@/views/setting/SettingSafe.vue'
@@ -82,6 +83,7 @@ const handleSave = async () => {
 
   // 更新语言设置
   if (model.value.locale !== themeStore.locale) {
+    setCurrent(model.value.locale)
     themeStore.setLocale(model.value.locale)
   }
 
@@ -89,17 +91,37 @@ const handleSave = async () => {
   themeStore.setLogo(model.value.custom_logo || '')
   permissionStore.setHiddenRoutes(model.value.hidden_menu || [])
 
-  // 如果需要重启，则自动刷新页面
+  // 如果需要重启，等待新进程就绪后再刷新页面
   if (data.restart) {
     window.$message.info($gettext('Panel is restarting, page will refresh in 5 seconds'))
-    setTimeout(() => {
-      const protocol = model.value.tls !== 'off' ? 'https:' : 'http:'
-      const hostname = window.location.hostname
-      const port = model.value.port
-      const entrance = model.value.entrance || '/'
-      // 构建新的 URL
-      window.location.href = `${protocol}//${hostname}:${port}${entrance}`
-    }, 5000)
+    const protocol = model.value.tls !== 'off' ? 'https:' : 'http:'
+    const hostname = window.location.hostname
+    const port = model.value.port
+    const entrance = model.value.entrance || '/'
+    const targetOrigin = `${protocol}//${hostname}:${port}`
+    const targetUrl = `${targetOrigin}${entrance}`
+
+    const waitAndReload = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+      for (let i = 0; i < 30; i++) {
+        try {
+          const resp = await fetch(`${targetOrigin}/api/user/is_login`, {
+            cache: 'no-store',
+            credentials: 'include',
+          })
+          if (resp.ok || resp.status === 401) break
+        } catch {
+          // 面板仍在重启中
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      }
+      if (window.location.href === targetUrl) {
+        window.location.reload()
+      } else {
+        window.location.href = targetUrl
+      }
+    }
+    void waitAndReload()
   }
 }
 

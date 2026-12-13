@@ -54,7 +54,7 @@ const locales = computed(() => {
   })
 })
 
-const channels = [
+const channels = computed(() => [
   {
     label: $gettext('Stable'),
     value: 'stable',
@@ -63,7 +63,7 @@ const channels = [
     label: $gettext('Beta'),
     value: 'beta',
   },
-]
+])
 
 const backupFormats = [
   { label: 'tar.xz', value: 'tar.xz' },
