@@ -1,14 +1,14 @@
 <p align="right">
-[English] | [<a href="README_ZH.md">简体中文</a>]
+[Tiếng Việt] | [<a href="README_ZH.md">简体中文</a>]
 </p>
 
-<p align="center"><a href="https://acepanel.net"><img src=".github/assets/logo-full.png" alt="AcePanel" width="300" /></a></p>
+<p align="center"><a href="https://github.com/Hong98/acepanel"><img src=".github/assets/logo-full.png" alt="AcePanel" width="300" /></a></p>
 
-<p align="center">A next-generation, all-in-one server management panel<br>Simple, lightweight, and efficient</p>
+<p align="center">Bảng điều khiển quản trị máy chủ Linux thế hệ mới<br>Đơn giản, nhẹ và hiệu quả</p>
 
 <div align="center">
 
-Website: [acepanel.net](https://acepanel.net) | QQ Group: [12370907](https://jq.qq.com/?_wv=1027&k=I1oJKSTH) | WeChat Group: [copy this link](https://work.weixin.qq.com/gm/d8ebf618553398d454e3378695c858b6)
+Mã nguồn: [Hong98/acepanel](https://github.com/Hong98/acepanel) | Kho ứng dụng: [Hong98/acepanel-store](https://github.com/Hong98/acepanel-store) | Phát hành: [Releases](https://github.com/Hong98/acepanel/releases)
 
 </div>
 
@@ -22,55 +22,36 @@ Website: [acepanel.net](https://acepanel.net) | QQ Group: [12370907](https://jq.
 
 </div>
 
-## Why AcePanel
+## Ưu điểm nổi bật
 
-1. **Lightweight:** Written in Go and shipped as a single small binary, with a footprint low enough that it won't affect system performance.
-2. **Non-intrusive:** Designed to make as few changes to your system as possible, with good forward and backward compatibility.
-3. **Modern:** A forward-looking design with strong support for the latest operating systems, ahead of comparable panels.
-4. **Efficient:** Full-featured and highly customizable. Spin up a small website in minutes, or deploy complex applications tailored to your needs.
-5. **Works offline:** Supports an offline mode. You can even stop the panel process once deployment is done without affecting any running services.
-6. **Secure and stable:** Hardened with multiple industry-standard techniques, and proven by long-term stable operation in several of our own production environments.
-7. **Fully open source:** One of the few panels that is entirely open source. You are free to modify it and build on it under the terms of the license.
-8. **Free to use:** We promise the panel itself will never introduce paid or license-gated features.
+1. **Nhẹ:** Viết bằng Go và đóng gói thành một tệp nhị phân duy nhất, tiêu tốn rất ít tài nguyên, không ảnh hưởng đến hiệu năng hệ thống.
+2. **Ít can thiệp hệ thống:** Thiết kế hạn chế tối đa thay đổi lên cấu trúc hệ điều hành, đảm bảo tính tương thích cao.
+3. **Hiện đại:** Kiến trúc mới hỗ trợ tốt các phiên bản hệ điều hành Linux hiện hành (`amd64` và `arm64`).
+4. **Hiệu quả:** Đầy đủ tính năng từ tạo website nhanh đến triển khai ứng dụng, container và giám sát hệ thống.
+5. **Hoạt động ngoại tuyến:** Hỗ trợ chế độ ngoại tuyến; có thể dừng tiến trình panel sau khi triển khai xong mà không ảnh hưởng đến các dịch vụ đang chạy.
+6. **An toàn và ổn định:** Tích hợp nhiều lớp bảo mật (cổng vào bảo mật, tường lửa, Fail2ban, 2FA, Passkey, chống sửa đổi tệp).
+7. **Mã nguồn mở hoàn toàn:** Tự do tùy biến và phát triển theo giấy phép `BSD-3-Clause`.
+8. **Tích hợp sẵn tiếng Việt:** Mặc định sử dụng tiếng Việt (`vi_VN`) trên toàn bộ giao diện, CLI và bộ kiểm tra dữ liệu.
 
-## Quick Install
+## Cài đặt nhanh
 
-AcePanel runs on clean installs of mainstream Linux distributions (`amd64` and `arm64`) with `systemd`. Releases are hosted at [Hong98/acepanel](https://github.com/Hong98/acepanel/releases) and the app/template store at [Hong98/acepanel-store](https://github.com/Hong98/acepanel-store).
+Hỗ trợ cài đặt trên các bản phân phối Linux phổ biến (`amd64` và `arm64`) có `systemd`. Bản phát hành được lưu trữ tại [Hong98/acepanel](https://github.com/Hong98/acepanel/releases) và kho ứng dụng/template tại [Hong98/acepanel-store](https://github.com/Hong98/acepanel-store).
 
 ```shell
 bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.sh)
 ```
 
-To install a specific release tag (for example `v3.3.14-vi.7`):
+Cài đặt theo một phiên bản phát hành cụ thể (ví dụ `v3.3.14-vi.8`):
 
 ```shell
-bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.sh) v3.3.14-vi.7
+bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.sh) v3.3.14-vi.8
 ```
 
-## Screenshot
+## Giao diện
 
 ![AcePanel UI](.github/assets/ui.png)
 
-## Partners
-
-If AcePanel is useful to you, please consider [sponsoring us](https://github.com/acepanel/panel/issues/90). Our thanks go to the following supporters and sponsors:
-
-<p align="center">
-  <a href="https://www.weixiaoduo.com/">
-    <img height="60" src=".github/assets/wxd.png" alt="微晓朵">
-  </a>
-  <a href="https://www.dkdun.cn/aff/MQZZNVHQ">
-    <img height="60" src=".github/assets/dk.png" alt="林枫云">
-  </a>
-  <a href="https://waf.pro/">
-    <img height="60" src=".github/assets/wafpro.png" alt="WAFPRO">
-  </a>
-  <a href="https://1ms.run/">
-    <img height="60" src=".github/assets/1ms.svg" alt="毫秒镜像">
-  </a>
-</p>
-
-## Star History
+## Lịch sử sao (Star History)
 
 <a href="https://www.star-history.com/#Hong98/acepanel&Date">
  <picture>
@@ -81,6 +62,9 @@ If AcePanel is useful to you, please consider [sponsoring us](https://github.com
 </a>
 
 ## Changelog
+
+### v3.3.14-vi.9 — 2026-12-13
+- Chuyển toàn bộ nội dung `README.md` sang tiếng Việt chuẩn hóa.
 
 ### v3.3.14-vi.8 — 2026-12-13
 - Cập nhật `README.md` với lệnh cài đặt độc lập và các liên kết thuộc `Hong98/acepanel`.
@@ -106,4 +90,3 @@ If AcePanel is useful to you, please consider [sponsoring us](https://github.com
 
 ### v3.3.14-vi.1 — 2026-12-12
 - Bổ sung ngôn ngữ tiếng Việt (`vi_VN`) đầy đủ cho giao diện frontend, backend, thông báo kiểm tra dữ liệu và các trang mặc định/báo lỗi.
-
