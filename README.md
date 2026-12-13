@@ -41,10 +41,10 @@ Hỗ trợ cài đặt trên các bản phân phối Linux phổ biến (`amd64`
 bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.sh)
 ```
 
-Cài đặt theo một phiên bản phát hành cụ thể (ví dụ `v3.3.14-vi.8`):
+Cài đặt theo một phiên bản phát hành cụ thể (ví dụ `v3.3.14.1`):
 
 ```shell
-bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.sh) v3.3.14-vi.8
+bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.sh) v3.3.14.1
 ```
 
 ## Giao diện
@@ -62,6 +62,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.
 </a>
 
 ## Changelog
+
+### v3.3.14.1 — 2026-12-13
+- Chuẩn hóa quy tắc đặt tên phiên bản sang dạng `vX.Y.Z.N` (ví dụ `v3.3.14.1`) để GitHub Releases và bộ so sánh phiên bản SemVer nhận diện chính xác bản mới hơn.
 
 ### v3.3.14-vi.11 — 2026-12-13
 - Khắc phục lỗi yêu cầu mã 2FA khi cài mới do `acepanel init` tạo người dùng trước khi cập nhật `app.Key` mới.

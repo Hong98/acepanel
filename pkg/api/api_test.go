@@ -58,22 +58,22 @@ func newGitHubReleasesTestAPI(t *testing.T) *API {
 				]
 			},
 			{
-				"tag_name": "v3.3.14-vi.4",
+				"tag_name": "v3.3.14.2",
 				"body": "Stable release",
 				"draft": false,
 				"prerelease": false,
-				"created_at": "2026-12-12T00:00:00Z",
-				"published_at": "2026-12-12T00:00:00Z",
+				"created_at": "2026-12-13T00:00:00Z",
+				"published_at": "2026-12-13T00:00:00Z",
 				"assets": [
-					{"name": "panel_3.3.14-vi.4_linux_amd64.zip", "browser_download_url": "https://example.com/stable-amd64.zip"},
-					{"name": "panel_3.3.14-vi.4_linux_arm64.zip", "browser_download_url": "https://example.com/stable-arm64.zip"},
-					{"name": "panel_3.3.14-vi.4_checksums.txt", "browser_download_url": "https://example.com/stable-checksums.txt"}
+					{"name": "panel_3.3.14.2_linux_amd64.zip", "browser_download_url": "https://example.com/stable-amd64.zip"},
+					{"name": "panel_3.3.14.2_linux_arm64.zip", "browser_download_url": "https://example.com/stable-arm64.zip"},
+					{"name": "panel_3.3.14.2_checksums.txt", "browser_download_url": "https://example.com/stable-checksums.txt"}
 				]
 			}
 		]`))
 	}))
 	t.Cleanup(srv.Close)
-	a := NewAPI("3.3.14-vi.3", "vi_VN")
+	a := NewAPI("3.3.14.1", "vi_VN")
 	a.releaseBaseURL = srv.URL
 	return a
 }
@@ -82,7 +82,7 @@ func TestGetLatestVersion(t *testing.T) {
 	a := newGitHubReleasesTestAPI(t)
 	version, err := a.LatestVersion("stable")
 	must.NoError(t, err)
-	check.Equal(t, version.Version, "3.3.14-vi.4")
+	check.Equal(t, version.Version, "3.3.14.2")
 	check.NotEmpty(t, version.Downloads)
 }
 
@@ -91,7 +91,7 @@ func TestGetIntermediateVersions(t *testing.T) {
 	versions, err := a.IntermediateVersions("stable")
 	must.NoError(t, err)
 	check.Equal(t, len(*versions), 1)
-	check.Equal(t, (*versions)[0].Version, "3.3.14-vi.4")
+	check.Equal(t, (*versions)[0].Version, "3.3.14.2")
 }
 
 func TestGetVersions(t *testing.T) {
