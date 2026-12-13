@@ -253,17 +253,19 @@ func (s *CliService) Init(ctx context.Context, cmd *cli.Command) error {
 		return errors.New(s.t.Get("Initialization failed: %v", err))
 	}
 
-	_, err = s.userRepo.Create(ctx, "admin", str.Random(32), str.Random(8)+"@yourdomain.com")
-	if err != nil {
-		return errors.New(s.t.Get("Initialization failed: %v", err))
-	}
-
 	conf, err := config.Load()
 	if err != nil {
 		return err
 	}
 
 	conf.App.Key = str.Random(32)
+	app.Key = conf.App.Key
+
+	_, err = s.userRepo.Create(ctx, "admin", str.Random(32), str.Random(8)+"@yourdomain.com")
+	if err != nil {
+		return errors.New(s.t.Get("Initialization failed: %v", err))
+	}
+
 	conf.App.APIEndpoint = "raw.githubusercontent.com/Hong98/acepanel-store/main/api"
 	conf.App.DownloadEndpoint = "raw.githubusercontent.com/Hong98/acepanel-store/main/dl"
 	conf.HTTP.Entrance = "/" + str.Random(6)
