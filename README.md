@@ -63,6 +63,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.
 
 ## Changelog
 
+### v3.3.14.6 — 2026-12-13
+- Bổ sung cài đặt `ufw` (Debian/Ubuntu) và `firewalld` (RHEL/CentOS/Alma/Rocky) trong `install.sh` để tính năng tường lửa trong panel hoạt động trên các bản Linux tối giản.
+
 ### v3.3.14.5 — 2026-12-13
 - Thay bước GoReleaser trong workflow phát hành bằng quy trình build và đóng gói trực tiếp để hỗ trợ tag phiên bản 4 số (`v3.3.14.1`, `v3.3.14.2`, ...).
 
