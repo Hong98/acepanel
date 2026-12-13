@@ -63,6 +63,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.
 
 ## Changelog
 
+### v3.3.14.7 — 2026-12-13
+- Tự động kích hoạt tường lửa (`ufw` / `firewalld`) và mở sẵn các cổng thiết yếu (`22`, `80`, `443`, cổng panel) cùng toàn bộ cổng incoming trong `install.sh`.
+
 ### v3.3.14.6 — 2026-12-13
 - Bổ sung cài đặt `ufw` (Debian/Ubuntu) và `firewalld` (RHEL/CentOS/Alma/Rocky) trong `install.sh` để tính năng tường lửa trong panel hoạt động trên các bản Linux tối giản.
 

@@ -145,20 +145,41 @@ chmod 644 "${SERVICE_FILE}"
 systemctl daemon-reload
 
 open_all_ports() {
-  echo "==> Mở toàn bộ cổng tường lửa (TCP/UDP 1-65535)..."
-  if command -v ufw >/dev/null 2>&1; then
-    if ufw status 2>/dev/null | grep -qi "Status: active"; then
-      ufw default allow incoming >/dev/null 2>&1 || true
-      ufw allow 1:65535/tcp >/dev/null 2>&1 || true
-      ufw allow 1:65535/udp >/dev/null 2>&1 || true
-      ufw reload >/dev/null 2>&1 || true
-    fi
+  local panel_port=""
+  if [[ -f "${STORAGE_DIR}/config.yml" ]]; then
+    panel_port="$(grep -E '^[[:space:]]*port:[[:space:]]*' "${STORAGE_DIR}/config.yml" | head -n1 | awk '{print $2}' || true)"
   fi
 
-  if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
-    firewall-cmd --permanent --add-port=1-65535/tcp >/dev/null 2>&1 || true
-    firewall-cmd --permanent --add-port=1-65535/udp >/dev/null 2>&1 || true
-    firewall-cmd --reload >/dev/null 2>&1 || true
+  echo "==> Bật tường lửa hệ thống và mở các cổng cần thiết + toàn bộ cổng..."
+  if command -v ufw >/dev/null 2>&1; then
+    ufw default allow incoming >/dev/null 2>&1 || true
+    ufw allow 22/tcp >/dev/null 2>&1 || true
+    ufw allow 80/tcp >/dev/null 2>&1 || true
+    ufw allow 443/tcp >/dev/null 2>&1 || true
+    ufw allow 443/udp >/dev/null 2>&1 || true
+    if [[ -n "${panel_port}" ]]; then
+      ufw allow "${panel_port}/tcp" >/dev/null 2>&1 || true
+      ufw allow "${panel_port}/udp" >/dev/null 2>&1 || true
+    fi
+    ufw --force enable >/dev/null 2>&1 || true
+    ufw reload >/dev/null 2>&1 || true
+  fi
+
+  if command -v firewall-cmd >/dev/null 2>&1; then
+    systemctl enable --now firewalld >/dev/null 2>&1 || true
+    if systemctl is-active --quiet firewalld 2>/dev/null; then
+      firewall-cmd --permanent --add-port=22/tcp >/dev/null 2>&1 || true
+      firewall-cmd --permanent --add-port=80/tcp >/dev/null 2>&1 || true
+      firewall-cmd --permanent --add-port=443/tcp >/dev/null 2>&1 || true
+      firewall-cmd --permanent --add-port=443/udp >/dev/null 2>&1 || true
+      if [[ -n "${panel_port}" ]]; then
+        firewall-cmd --permanent --add-port="${panel_port}/tcp" >/dev/null 2>&1 || true
+        firewall-cmd --permanent --add-port="${panel_port}/udp" >/dev/null 2>&1 || true
+      fi
+      firewall-cmd --permanent --add-port=1-65535/tcp >/dev/null 2>&1 || true
+      firewall-cmd --permanent --add-port=1-65535/udp >/dev/null 2>&1 || true
+      firewall-cmd --reload >/dev/null 2>&1 || true
+    fi
   fi
 
   if command -v iptables >/dev/null 2>&1; then
