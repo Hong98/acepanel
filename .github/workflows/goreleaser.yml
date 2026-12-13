@@ -6,7 +6,7 @@ on:
 permissions:
   contents: write
 jobs:
-  goreleaser:
+  release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -37,14 +37,52 @@ jobs:
           cp config/proxy-config.example.ts config/proxy-config.ts
           pnpm run gettext:compile
           pnpm build
-      - name: Set environment variables
+      - name: Build and package binaries
         run: |
-          echo "GOVERSION=$(go version | cut -d' ' -f3)" >> $GITHUB_ENV
-          echo "HOSTNAME=$(hostname)" >> $GITHUB_ENV
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v7
-        with:
-          version: latest
-          args: release --clean
+          VERSION="${GITHUB_REF_NAME#v}"
+          BUILD_TIME="$(date -u '+%F %T UTC')"
+          COMMIT_HASH="$(git rev-parse --short HEAD)"
+          GO_VERSION="$(go version | cut -d' ' -f3)"
+          BUILD_ID="${{ github.run_id }}"
+          BUILD_USER="$(whoami)"
+          BUILD_HOST="$(hostname)"
+
+          LDFLAGS="-s -w --extldflags '-static'"
+          LDFLAGS="${LDFLAGS} -X 'github.com/acepanel/panel/v3/internal/app.Version=${VERSION}'"
+          LDFLAGS="${LDFLAGS} -X 'github.com/acepanel/panel/v3/internal/app.BuildTime=${BUILD_TIME}'"
+          LDFLAGS="${LDFLAGS} -X 'github.com/acepanel/panel/v3/internal/app.CommitHash=${COMMIT_HASH}'"
+          LDFLAGS="${LDFLAGS} -X 'github.com/acepanel/panel/v3/internal/app.GoVersion=${GO_VERSION}'"
+          LDFLAGS="${LDFLAGS} -X 'github.com/acepanel/panel/v3/internal/app.BuildID=${BUILD_ID}'"
+          LDFLAGS="${LDFLAGS} -X 'github.com/acepanel/panel/v3/internal/app.BuildUser=${BUILD_USER}'"
+          LDFLAGS="${LDFLAGS} -X 'github.com/acepanel/panel/v3/internal/app.BuildHost=${BUILD_HOST}'"
+
+          mkdir -p dist
+          for GOARCH in amd64 arm64; do
+            STAGE="dist/stage_${GOARCH}"
+            mkdir -p "${STAGE}"
+            CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH}" go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o "${STAGE}/ace" ./cmd/ace
+            CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH}" go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o "${STAGE}/cli" ./cmd/cli
+            cp LICENSE config.example.yml "${STAGE}/"
+            cp -r storage "${STAGE}/"
+            (cd "${STAGE}" && zip -r "../panel_${VERSION}_linux_${GOARCH}.zip" .)
+            rm -rf "${STAGE}"
+          done
+
+          (cd dist && sha256sum "panel_${VERSION}_linux_amd64.zip" "panel_${VERSION}_linux_arm64.zip" > "panel_${VERSION}_checksums.txt")
+      - name: Publish GitHub Release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          PRERELEASE_FLAG=""
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release delete "${GITHUB_REF_NAME}" --yes 2>/dev/null || true
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            ${PRERELEASE_FLAG} \
+            "dist/panel_${VERSION}_linux_amd64.zip" \
+            "dist/panel_${VERSION}_linux_arm64.zip" \
+            "dist/panel_${VERSION}_checksums.txt"

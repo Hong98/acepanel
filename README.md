@@ -63,6 +63,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.
 
 ## Changelog
 
+### v3.3.14.5 — 2026-12-13
+- Thay bước GoReleaser trong workflow phát hành bằng quy trình build và đóng gói trực tiếp để hỗ trợ tag phiên bản 4 số (`v3.3.14.1`, `v3.3.14.2`, ...).
+
 ### v3.3.14.4 — 2026-12-13
 - Bổ sung đầy đủ các công cụ hệ thống (`zip`, `bzip2`, `zstd`, `wget`, `git`) vào `install.sh` để đảm bảo toàn bộ tính năng nén/giải nén và sao lưu hoạt động ổn định.
 
