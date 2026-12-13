@@ -63,6 +63,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.
 
 ## Changelog
 
+### v3.3.14.4 — 2026-12-13
+- Bổ sung đầy đủ các công cụ hệ thống (`zip`, `bzip2`, `zstd`, `wget`, `git`) vào `install.sh` để đảm bảo toàn bộ tính năng nén/giải nén và sao lưu hoạt động ổn định.
+
 ### v3.3.14.3 — 2026-12-13
 - Tạo sẵn người dùng và nhóm hệ thống `www` trong `install.sh` để dịch vụ web (`nginx`, `openresty`, `php`, `apache`) khởi chạy ngay sau khi cài đặt.
 

@@ -37,15 +37,15 @@ install_deps() {
   if command -v apt-get >/dev/null 2>&1; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -y
-    apt-get install -y curl unzip tar xz-utils p7zip-full aria2 ca-certificates
+    apt-get install -y curl wget git unzip zip tar xz-utils bzip2 zstd p7zip-full aria2 ca-certificates
   elif command -v dnf >/dev/null 2>&1; then
-    dnf install -y curl unzip tar xz p7zip p7zip-plugins aria2 ca-certificates
+    dnf install -y curl wget git unzip zip tar xz bzip2 zstd p7zip p7zip-plugins aria2 ca-certificates
   elif command -v yum >/dev/null 2>&1; then
-    yum install -y curl unzip tar xz p7zip p7zip-plugins aria2 ca-certificates
+    yum install -y curl wget git unzip zip tar xz bzip2 zstd p7zip p7zip-plugins aria2 ca-certificates
   elif command -v pacman >/dev/null 2>&1; then
-    pacman -Sy --noconfirm curl unzip tar xz 7zip aria2 ca-certificates
+    pacman -Sy --noconfirm curl wget git unzip zip tar xz bzip2 zstd 7zip aria2 ca-certificates
   elif command -v apk >/dev/null 2>&1; then
-    apk add --no-cache curl unzip tar xz 7zip aria2 ca-certificates
+    apk add --no-cache curl wget git unzip zip tar xz bzip2 zstd 7zip aria2 ca-certificates
   else
     echo "Lỗi: Không tìm thấy trình quản lý gói hỗ trợ." >&2
     exit 1
