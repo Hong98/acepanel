@@ -63,6 +63,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.
 
 ## Changelog
 
+### v3.3.14.9 — 2026-12-13
+- Gộp cập nhật phụ thuộc frontend mới nhất từ repo gốc `acepanel/panel` (#1967), giữ nguyên toàn bộ tùy chỉnh hiện có.
+
 ### v3.3.14.8 — 2026-12-13
 - Cấu hình tường lửa trong `install.sh` theo chuẩn bản gốc: bật `ufw` / `firewalld` và chỉ mở các cổng `22`, `80`, `443` cùng cổng ngẫu nhiên của panel.
 
