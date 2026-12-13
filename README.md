@@ -77,38 +77,14 @@ acepanel uninstall
 
 ## Changelog
 
-### v3.3.14.12 — 2026-12-13
+### v3.3.14.3 — 2026-12-13
 - Bổ sung script gỡ cài đặt `uninstall.sh` và lệnh CLI `acepanel uninstall` (`-y`/`--yes`) để dọn sạch dịch vụ và dữ liệu panel.
-
-### v3.3.14.11 — 2026-12-13
 - Gộp bản sửa lỗi cấu hình `session.save_path` (đặt mật khẩu Redis trong `php.ini`) từ repo gốc `acepanel/panel`.
 
-### v3.3.14.10 — 2026-12-13
-- Sửa lỗi đổi ngôn ngữ bị kẹt cache: gọi `setCurrent` ngay khi lưu và chờ tiến trình panel khởi động lại xong mới tự động tải lại trang.
-
-### v3.3.14.9 — 2026-12-13
-- Gộp cập nhật phụ thuộc frontend mới nhất từ repo gốc `acepanel/panel` (#1967), giữ nguyên toàn bộ tùy chỉnh hiện có.
-
-### v3.3.14.8 — 2026-12-13
-- Cấu hình tường lửa trong `install.sh` theo chuẩn bản gốc: bật `ufw` / `firewalld` và chỉ mở các cổng `22`, `80`, `443` cùng cổng ngẫu nhiên của panel.
-
-### v3.3.14.7 — 2026-12-13
-- Tự động kích hoạt tường lửa (`ufw` / `firewalld`) và mở sẵn các cổng thiết yếu (`22`, `80`, `443`, cổng panel) cùng toàn bộ cổng incoming trong `install.sh`.
-
-### v3.3.14.6 — 2026-12-13
-- Bổ sung cài đặt `ufw` (Debian/Ubuntu) và `firewalld` (RHEL/CentOS/Alma/Rocky) trong `install.sh` để tính năng tường lửa trong panel hoạt động trên các bản Linux tối giản.
-
-### v3.3.14.5 — 2026-12-13
-- Thay bước GoReleaser trong workflow phát hành bằng quy trình build và đóng gói trực tiếp để hỗ trợ tag phiên bản 4 số (`v3.3.14.1`, `v3.3.14.2`, ...).
-
-### v3.3.14.4 — 2026-12-13
-- Bổ sung đầy đủ các công cụ hệ thống (`zip`, `bzip2`, `zstd`, `wget`, `git`) vào `install.sh` để đảm bảo toàn bộ tính năng nén/giải nén và sao lưu hoạt động ổn định.
-
-### v3.3.14.3 — 2026-12-13
-- Tạo sẵn người dùng và nhóm hệ thống `www` trong `install.sh` để dịch vụ web (`nginx`, `openresty`, `php`, `apache`) khởi chạy ngay sau khi cài đặt.
-
 ### v3.3.14.2 — 2026-12-13
-- Bổ sung cài đặt `p7zip-full` / `7zip` vào `install.sh` để giải nén các gói `.7z` khi cài ứng dụng (`nginx`, `openresty`, `postgresql`, `clickhouse`, `minio`, `frp`, `mongodb`, `podman`).
+- Sửa lỗi đổi ngôn ngữ bị kẹt cache (gọi `setCurrent` ngay khi lưu và chờ panel khởi động lại xong mới tải lại trang) và gộp cập nhật phụ thuộc frontend từ repo gốc `acepanel/panel` (#1967).
+- Hoàn thiện `install.sh`: cài đặt `p7zip-full`/`7zip`, tạo sẵn người dùng/nhóm `www`, cài đầy đủ công cụ nén/sao lưu (`zip`, `bzip2`, `zstd`, `wget`, `git`), bật tường lửa `ufw`/`firewalld` và mở cổng `22`, `80`, `443` cùng cổng panel.
+- Cập nhật workflow phát hành GitHub Release hỗ trợ đóng gói trực tiếp cho tag phiên bản 4 số (`vX.Y.Z.N`).
 
 ### v3.3.14.1 — 2026-12-13
 - Chuẩn hóa quy tắc đặt tên phiên bản sang dạng `vX.Y.Z.N` (ví dụ `v3.3.14.1`) để GitHub Releases và bộ so sánh phiên bản SemVer nhận diện chính xác bản mới hơn.
