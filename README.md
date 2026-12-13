@@ -14,11 +14,11 @@ Website: [acepanel.net](https://acepanel.net) | QQ Group: [12370907](https://jq.
 
 <div align="center">
 
-[![Go](https://img.shields.io/github/go-mod/go-version/acepanel/panel)](https://go.dev/)
-[![Release](https://img.shields.io/github/release/acepanel/panel.svg)](https://github.com/acepanel/panel/releases)
-[![Test](https://github.com/acepanel/panel/actions/workflows/test.yml/badge.svg)](https://github.com/acepanel/panel/actions)
-[![Stars](https://img.shields.io/github/stars/acepanel/panel?style=flat)](https://github.com/acepanel/panel)
-[![License](https://img.shields.io/github/license/acepanel/panel)](https://opensource.org/license/bsd-3-clause)
+[![Go](https://img.shields.io/github/go-mod/go-version/Hong98/acepanel)](https://go.dev/)
+[![Release](https://img.shields.io/github/release/Hong98/acepanel.svg)](https://github.com/Hong98/acepanel/releases)
+[![Test](https://github.com/Hong98/acepanel/actions/workflows/test.yml/badge.svg)](https://github.com/Hong98/acepanel/actions)
+[![Stars](https://img.shields.io/github/stars/Hong98/acepanel?style=flat)](https://github.com/Hong98/acepanel)
+[![License](https://img.shields.io/github/license/Hong98/acepanel)](https://opensource.org/license/bsd-3-clause)
 
 </div>
 
@@ -35,10 +35,16 @@ Website: [acepanel.net](https://acepanel.net) | QQ Group: [12370907](https://jq.
 
 ## Quick Install
 
-AcePanel runs on clean installs of mainstream Linux distributions on `amd64` and `arm64`. See the [installation guide](https://acepanel.github.io/en/quickstart/install) for the full list of supported systems.
+AcePanel runs on clean installs of mainstream Linux distributions (`amd64` and `arm64`) with `systemd`. Releases are hosted at [Hong98/acepanel](https://github.com/Hong98/acepanel/releases) and the app/template store at [Hong98/acepanel-store](https://github.com/Hong98/acepanel-store).
 
 ```shell
-bash <(curl -sSLm 10 https://dl.acepanel.net/helper.sh)
+bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.sh)
+```
+
+To install a specific release tag (for example `v3.3.14-vi.7`):
+
+```shell
+bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.sh) v3.3.14-vi.7
 ```
 
 ## Screenshot
@@ -66,15 +72,18 @@ If AcePanel is useful to you, please consider [sponsoring us](https://github.com
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=acepanel%2Fpanel&type=date&legend=top-left">
+<a href="https://www.star-history.com/#Hong98/acepanel&Date">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=acepanel/panel&type=date&theme=dark&legend=top-left&sealed_token=A7PSvKwCQys65o30bBWFVq0j-xWQ7q0kkPMbHsRTelnAZTLIVnCIIS18tyeO0LeMqQ4fsyoN1oPeM9dPIHpa1x03AV47vz7Q880xdcO7CH-y6qzXLCMO6g" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=acepanel/panel&type=date&legend=top-left&sealed_token=A7PSvKwCQys65o30bBWFVq0j-xWQ7q0kkPMbHsRTelnAZTLIVnCIIS18tyeO0LeMqQ4fsyoN1oPeM9dPIHpa1x03AV47vz7Q880xdcO7CH-y6qzXLCMO6g" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=acepanel/panel&type=date&legend=top-left&sealed_token=A7PSvKwCQys65o30bBWFVq0j-xWQ7q0kkPMbHsRTelnAZTLIVnCIIS18tyeO0LeMqQ4fsyoN1oPeM9dPIHpa1x03AV47vz7Q880xdcO7CH-y6qzXLCMO6g" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Hong98/acepanel&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Hong98/acepanel&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Hong98/acepanel&type=Date" />
  </picture>
 </a>
 
 ## Changelog
+
+### v3.3.14-vi.8 — 2026-12-13
+- Cập nhật `README.md` với lệnh cài đặt độc lập và các liên kết thuộc `Hong98/acepanel`.
 
 ### v3.3.14-vi.7 — 2026-12-13
 - Khắc phục các cảnh báo `golangci-lint` (`intrange`, `nilerr`, `unparam`) để toàn bộ workflow GitHub Actions đạt chuẩn.
