@@ -4,8 +4,8 @@ app:
   locale: vi_VN
   timezone: Asia/Shanghai
   root: /opt/ace
-  api_endpoint: api.acepanel.net
-  download_endpoint: dl.acepanel.net
+  api_endpoint: raw.githubusercontent.com/Hong98/acepanel-store/main/api
+  download_endpoint: raw.githubusercontent.com/Hong98/acepanel-store/main/dl
 http:
   debug: false
   port: 8888

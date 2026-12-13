@@ -1,8 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/host"
@@ -19,8 +21,8 @@ func NewAPI(panelVersion, locale string, url ...string) *API {
 	if len(panelVersion) == 0 {
 		panic("panel version is required")
 	}
-	if len(url) == 0 {
-		url = append(url, "https://api.acepanel.net")
+	if len(url) == 0 || url[0] == "" {
+		url = []string{"https://raw.githubusercontent.com/Hong98/acepanel-store/main/api"}
 	}
 
 	hostInfo, err := host.Info()
@@ -48,6 +50,10 @@ func NewAPI(panelVersion, locale string, url ...string) *API {
 }
 
 func (r *API) callback(path string) error {
+	// 静态仓库（如 GitHub raw）不支持 POST 回调，直接跳过
+	if !strings.Contains(r.client.BaseURL(), "api.acepanel.net") {
+		return nil
+	}
 	resp, err := r.client.R().Post(path)
 	if err != nil {
 		return err
@@ -63,12 +69,15 @@ func get[T any](r *API, path string, query map[string]string) (*T, error) {
 	var result struct {
 		Data T `json:"data"`
 	}
-	resp, err := r.client.R().SetQueryParams(query).SetResult(&result).Get(path)
+	resp, err := r.client.R().SetQueryParams(query).Get(path)
 	if err != nil {
 		return nil, err
 	}
 	if !resp.IsStatusSuccess() {
 		return nil, fmt.Errorf("failed to get %s: %s", path, resp.String())
+	}
+	if err = json.Unmarshal(resp.Bytes(), &result); err != nil {
+		return nil, fmt.Errorf("failed to decode %s: %w", path, err)
 	}
 
 	return &result.Data, nil
