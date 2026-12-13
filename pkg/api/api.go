@@ -43,7 +43,7 @@ func NewAPI(panelVersion, locale string, url ...string) *API {
 	return &API{
 		panelVersion:   panelVersion,
 		client:         client,
-		releaseBaseURL: "https://api.github.com/repos/Hong98/panel/releases",
+		releaseBaseURL: "https://api.github.com/repos/Hong98/acepanel/releases",
 	}
 }
 

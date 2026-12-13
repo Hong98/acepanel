@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ACE_REPO="${ACE_REPO:-Hong98/panel}"
+ACE_REPO="${ACE_REPO:-Hong98/acepanel}"
 ACE_ROOT="${ACE_ROOT:-/opt/ace}"
 PANEL_DIR="${ACE_ROOT}/panel"
 STORAGE_DIR="${PANEL_DIR}/storage"
