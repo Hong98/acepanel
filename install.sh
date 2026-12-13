@@ -109,6 +109,11 @@ fi
 mkdir -p "${STORAGE_DIR}/logs" "${ACE_ROOT}/sites" "${ACE_ROOT}/backup" "${ACE_ROOT}/projects"
 chmod 700 "${PANEL_DIR}" "${STORAGE_DIR}"
 
+if ! id -u www >/dev/null 2>&1; then
+  groupadd -f www >/dev/null 2>&1 || true
+  useradd -r -s /sbin/nologin -g www www >/dev/null 2>&1 || true
+fi
+
 install -m 700 "${TMP_DIR}/extract/ace" "${PANEL_DIR}/ace"
 install -m 700 "${TMP_DIR}/extract/cli" "${CLI_BIN}"
 

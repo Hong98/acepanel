@@ -63,6 +63,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.
 
 ## Changelog
 
+### v3.3.14.3 — 2026-12-13
+- Tạo sẵn người dùng và nhóm hệ thống `www` trong `install.sh` để dịch vụ web (`nginx`, `openresty`, `php`, `apache`) khởi chạy ngay sau khi cài đặt.
+
 ### v3.3.14.2 — 2026-12-13
 - Bổ sung cài đặt `p7zip-full` / `7zip` vào `install.sh` để giải nén các gói `.7z` khi cài ứng dụng (`nginx`, `openresty`, `postgresql`, `clickhouse`, `minio`, `frp`, `mongodb`, `podman`).
 
