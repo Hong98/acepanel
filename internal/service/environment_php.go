@@ -1149,7 +1149,7 @@ func parseINIPHPModules(ini string) map[string]struct{} {
 
 func stripINIInlineComment(val string) string {
 	var quote byte
-	for i := 0; i < len(val); i++ {
+	for i := range len(val) {
 		ch := val[i]
 		if quote != 0 {
 			if ch == quote {

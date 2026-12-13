@@ -39,7 +39,7 @@ func TestGetDecodesData(t *testing.T) {
 	check.Error(t, err)
 }
 
-func newGitHubReleasesTestAPI(t *testing.T) (*API, *httptest.Server) {
+func newGitHubReleasesTestAPI(t *testing.T) *API {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -75,11 +75,11 @@ func newGitHubReleasesTestAPI(t *testing.T) (*API, *httptest.Server) {
 	t.Cleanup(srv.Close)
 	a := NewAPI("3.3.14-vi.3", "vi_VN")
 	a.releaseBaseURL = srv.URL
-	return a, srv
+	return a
 }
 
 func TestGetLatestVersion(t *testing.T) {
-	a, _ := newGitHubReleasesTestAPI(t)
+	a := newGitHubReleasesTestAPI(t)
 	version, err := a.LatestVersion("stable")
 	must.NoError(t, err)
 	check.Equal(t, version.Version, "3.3.14-vi.4")
@@ -87,7 +87,7 @@ func TestGetLatestVersion(t *testing.T) {
 }
 
 func TestGetIntermediateVersions(t *testing.T) {
-	a, _ := newGitHubReleasesTestAPI(t)
+	a := newGitHubReleasesTestAPI(t)
 	versions, err := a.IntermediateVersions("stable")
 	must.NoError(t, err)
 	check.Equal(t, len(*versions), 1)
@@ -95,7 +95,7 @@ func TestGetIntermediateVersions(t *testing.T) {
 }
 
 func TestGetVersions(t *testing.T) {
-	a, _ := newGitHubReleasesTestAPI(t)
+	a := newGitHubReleasesTestAPI(t)
 	stable, err := a.Versions("stable")
 	must.NoError(t, err)
 	check.Equal(t, len(*stable), 1)

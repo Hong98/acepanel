@@ -76,6 +76,9 @@ If AcePanel is useful to you, please consider [sponsoring us](https://github.com
 
 ## Changelog
 
+### v3.3.14-vi.7 — 2026-12-13
+- Khắc phục các cảnh báo `golangci-lint` (`intrange`, `nilerr`, `unparam`) để toàn bộ workflow GitHub Actions đạt chuẩn.
+
 ### v3.3.14-vi.6 — 2026-12-13
 - Chuyển toàn bộ nguồn kho ứng dụng, môi trường, template container và script cài đặt sang `Hong98/acepanel-store`.
 

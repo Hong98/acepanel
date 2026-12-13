@@ -157,7 +157,7 @@ func (r *API) IntermediateVersions(channel string) (*Versions, error) {
 
 	current, err := goversion.NewVersion(r.panelVersion)
 	if err != nil {
-		return &Versions{}, nil
+		return nil, fmt.Errorf("invalid panel version %q: %w", r.panelVersion, err)
 	}
 
 	var result Versions
