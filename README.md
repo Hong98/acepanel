@@ -47,6 +47,20 @@ Cài đặt theo một phiên bản phát hành cụ thể (ví dụ `v3.3.14.1`
 bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.sh) v3.3.14.1
 ```
 
+## Gỡ cài đặt
+
+Gỡ cài đặt hoàn toàn AcePanel (dừng dịch vụ, xóa unit systemd, CLI và toàn bộ thư mục `/opt/ace`):
+
+```shell
+bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/uninstall.sh)
+```
+
+Hoặc dùng trực tiếp lệnh CLI trên máy chủ:
+
+```shell
+acepanel uninstall
+```
+
 ## Giao diện
 
 ![AcePanel UI](.github/assets/ui.png)
@@ -62,6 +76,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.
 </a>
 
 ## Changelog
+
+### v3.3.14.12 — 2026-12-13
+- Bổ sung script gỡ cài đặt `uninstall.sh` và lệnh CLI `acepanel uninstall` (`-y`/`--yes`) để dọn sạch dịch vụ và dữ liệu panel.
 
 ### v3.3.14.11 — 2026-12-13
 - Gộp bản sửa lỗi cấu hình `session.save_path` (đặt mật khẩu Redis trong `php.ini`) từ repo gốc `acepanel/panel`.

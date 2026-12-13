@@ -22,6 +22,7 @@ func Commands(t *gotext.Locale, cliService *service.CliService) []*cli.Command {
 		SyncTimeCommand(t, cliService),
 		ClearTaskCommand(t, cliService),
 		InitCommand(t, cliService),
+		UninstallCommand(t, cliService),
 		UserCommand(t, cliService),
 		HttpsCommand(t, cliService),
 		EntranceCommand(t, cliService),

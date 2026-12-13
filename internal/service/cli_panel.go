@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	stdos "os"
 	"path/filepath"
+	"strings"
 
 	"github.com/libtnb/utils/str"
 	"github.com/urfave/cli/v3"
@@ -18,6 +20,7 @@ import (
 	"github.com/acepanel/panel/v3/pkg/firewall"
 	"github.com/acepanel/panel/v3/pkg/ntp"
 	"github.com/acepanel/panel/v3/pkg/os"
+	"github.com/acepanel/panel/v3/pkg/shell"
 	"github.com/acepanel/panel/v3/pkg/tools"
 )
 
@@ -304,5 +307,55 @@ checkPort:
 		return errors.New(s.t.Get("Initialization failed: %v", err))
 	}
 
+	return nil
+}
+
+func (s *CliService) Uninstall(ctx context.Context, cmd *cli.Command) error {
+	if !cmd.Bool("yes") {
+		fmt.Printf("%s\n", s.t.Get("This will completely remove AcePanel and all data in %s. Continue? [y/N]: ", app.Root))
+		var answer string
+		_, _ = fmt.Scanln(&answer)
+		answer = strings.ToLower(strings.TrimSpace(answer))
+		if answer != "y" && answer != "yes" {
+			fmt.Println(s.t.Get("Uninstall canceled"))
+			return nil
+		}
+	}
+
+	_, _ = shell.Execf(ctx, "systemctl stop acepanel 2>/dev/null || true")
+	_, _ = shell.Execf(ctx, "systemctl disable acepanel 2>/dev/null || true")
+
+	if entries, err := stdos.ReadDir("/etc/systemd/system"); err == nil {
+		serverPrefix := filepath.Join(app.Root, "server")
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".service") {
+				continue
+			}
+			unitPath := filepath.Join("/etc/systemd/system", entry.Name())
+			data, readErr := stdos.ReadFile(unitPath)
+			if readErr != nil || !strings.Contains(string(data), serverPrefix) {
+				continue
+			}
+			_, _ = shell.Execf(ctx, "systemctl stop '%s' 2>/dev/null || true", entry.Name())
+			_, _ = shell.Execf(ctx, "systemctl disable '%s' 2>/dev/null || true", entry.Name())
+			_ = stdos.Remove(unitPath)
+		}
+	}
+
+	_ = stdos.Remove("/etc/systemd/system/acepanel.service")
+	_, _ = shell.Execf(ctx, "systemctl daemon-reload 2>/dev/null || true")
+	if target, err := stdos.Readlink("/usr/local/bin/nginx"); err == nil && strings.HasPrefix(target, app.Root+"/") {
+		_ = stdos.Remove("/usr/local/bin/nginx")
+	}
+	_ = stdos.Remove("/usr/local/sbin/acepanel")
+
+	if sqlDB, err := s.db.DB(); err == nil {
+		_ = sqlDB.Close()
+	}
+	if err := stdos.RemoveAll(app.Root); err != nil {
+		return errors.New(s.t.Get("Failed to remove %s: %v", app.Root, err))
+	}
+
+	fmt.Println(s.t.Get("AcePanel uninstalled successfully"))
 	return nil
 }

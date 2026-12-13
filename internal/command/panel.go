@@ -100,3 +100,19 @@ func InitCommand(t *gotext.Locale, cliService *service.CliService) *cli.Command 
 		Action: cliService.Init,
 	}
 }
+
+// UninstallCommand 卸载面板
+func UninstallCommand(t *gotext.Locale, cliService *service.CliService) *cli.Command {
+	return &cli.Command{
+		Name:  "uninstall",
+		Usage: t.Get("Uninstall AcePanel and remove all panel data"),
+		Flags: []cli.Flag{
+			&cli.BoolFlag{
+				Name:    "yes",
+				Aliases: []string{"y"},
+				Usage:   t.Get("Skip confirmation prompt"),
+			},
+		},
+		Action: cliService.Uninstall,
+	}
+}
