@@ -63,6 +63,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.
 
 ## Changelog
 
+### v3.3.14.2 — 2026-12-13
+- Bổ sung cài đặt `p7zip-full` / `7zip` vào `install.sh` để giải nén các gói `.7z` khi cài ứng dụng (`nginx`, `openresty`, `postgresql`, `clickhouse`, `minio`, `frp`, `mongodb`, `podman`).
+
 ### v3.3.14.1 — 2026-12-13
 - Chuẩn hóa quy tắc đặt tên phiên bản sang dạng `vX.Y.Z.N` (ví dụ `v3.3.14.1`) để GitHub Releases và bộ so sánh phiên bản SemVer nhận diện chính xác bản mới hơn.
 
