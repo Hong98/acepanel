@@ -139,14 +139,52 @@ EOF
 chmod 644 "${SERVICE_FILE}"
 systemctl daemon-reload
 
+open_all_ports() {
+  echo "==> Mở toàn bộ cổng tường lửa (TCP/UDP 1-65535)..."
+  if command -v ufw >/dev/null 2>&1; then
+    if ufw status 2>/dev/null | grep -qi "Status: active"; then
+      ufw default allow incoming >/dev/null 2>&1 || true
+      ufw allow 1:65535/tcp >/dev/null 2>&1 || true
+      ufw allow 1:65535/udp >/dev/null 2>&1 || true
+      ufw reload >/dev/null 2>&1 || true
+    fi
+  fi
+
+  if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
+    firewall-cmd --permanent --add-port=1-65535/tcp >/dev/null 2>&1 || true
+    firewall-cmd --permanent --add-port=1-65535/udp >/dev/null 2>&1 || true
+    firewall-cmd --reload >/dev/null 2>&1 || true
+  fi
+
+  if command -v iptables >/dev/null 2>&1; then
+    iptables -P INPUT ACCEPT 2>/dev/null || true
+    iptables -P FORWARD ACCEPT 2>/dev/null || true
+    iptables -P OUTPUT ACCEPT 2>/dev/null || true
+    if iptables -S INPUT 2>/dev/null | grep -qE "DROP|REJECT"; then
+      iptables -I INPUT 1 -j ACCEPT 2>/dev/null || true
+    fi
+  fi
+
+  if command -v ip6tables >/dev/null 2>&1; then
+    ip6tables -P INPUT ACCEPT 2>/dev/null || true
+    ip6tables -P FORWARD ACCEPT 2>/dev/null || true
+    ip6tables -P OUTPUT ACCEPT 2>/dev/null || true
+    if ip6tables -S INPUT 2>/dev/null | grep -qE "DROP|REJECT"; then
+      ip6tables -I INPUT 1 -j ACCEPT 2>/dev/null || true
+    fi
+  fi
+}
+
 if [[ ! -f "${STORAGE_DIR}/panel.db" ]]; then
   echo "==> Khởi tạo cấu hình và cơ sở dữ liệu lần đầu..."
   "${CLI_BIN}" init
+  open_all_ports
   "${CLI_BIN}" sync || true
   systemctl enable --now acepanel
   echo "==> Cài đặt hoàn tất! Thông tin đăng nhập:"
   "${CLI_BIN}" info
 else
+  open_all_ports
   systemctl enable --now acepanel
   systemctl restart acepanel
   echo "==> Cập nhật AcePanel ${TAG} hoàn tất!"
