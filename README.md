@@ -63,6 +63,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/Hong98/acepanel/main/install.
 
 ## Changelog
 
+### v3.3.14-vi.10 — 2026-12-13
+- Bổ sung bước tự động mở toàn bộ cổng tường lửa (`TCP/UDP 1-65535`) cho `ufw`, `firewalld` và `iptables`/`ip6tables` trong `install.sh`.
+
 ### v3.3.14-vi.9 — 2026-12-13
 - Chuyển toàn bộ nội dung `README.md` sang tiếng Việt chuẩn hóa.
 
