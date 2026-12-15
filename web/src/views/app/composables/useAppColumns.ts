@@ -5,6 +5,7 @@ import app from '@/api/panel/app'
 import AppButton from '@/components/system/AppButton.vue'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { router } from '@/router'
+import { useThemeStore } from '@/stores'
 import { renderLocalIcon } from '@/utils'
 
 // 应用列表与已安装列表共用的表格列
@@ -13,6 +14,7 @@ export function useAppColumns(
 ) {
   const { $gettext } = useGettext()
   const { confirmDelete, confirmAction } = useConfirm()
+  const themeStore = useThemeStore()
 
   // 运行状态映射，无运行状态概念的应用（如挂载工具）不在此列，渲染为 -
   const statusMap: Record<string, { type: 'success' | 'error' | 'warning'; label: string }> = {
@@ -62,11 +64,11 @@ export function useAppColumns(
     },
   }
 
-  const columns: any = [
+  const columns = computed<any[]>(() => [
     {
       key: 'icon',
-      fixed: 'left',
-      width: 80,
+      fixed: themeStore.isMobile ? undefined : ('left' as const),
+      width: themeStore.isMobile ? 56 : 80,
       align: 'center',
       render(row: any) {
         return renderLocalIcon('app', row.slug, { size: 26 })()
@@ -190,7 +192,7 @@ export function useAppColumns(
         })
       },
     },
-  ]
+  ])
 
   return columns
 }

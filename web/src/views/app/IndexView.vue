@@ -6,7 +6,7 @@ defineOptions({
 import { useGettext } from 'vue3-gettext'
 
 import app from '@/api/panel/app'
-import { useTabStore } from '@/stores'
+import { useTabStore, useThemeStore } from '@/stores'
 import AppView from '@/views/app/AppView.vue'
 import EnvironmentView from '@/views/app/EnvironmentView.vue'
 import InstalledView from '@/views/app/InstalledView.vue'
@@ -14,6 +14,7 @@ import TemplateView from '@/views/app/TemplateView.vue'
 
 const { $gettext } = useGettext()
 const tabStore = useTabStore()
+const themeStore = useThemeStore()
 
 const currentTab = ref('installed')
 const installedRef = ref<InstanceType<typeof InstalledView>>()
@@ -33,7 +34,7 @@ const handleUpdateCache = async () => {
         <n-tab name="app" :tab="$gettext('Native App')" />
         <n-tab name="environment" :tab="$gettext('Operating Environment')" />
         <n-tab name="template" :tab="$gettext('Container Template')" />
-        <template #suffix>
+        <template v-if="!themeStore.isMobile" #suffix>
           <n-flex :wrap="false">
             <app-button
               v-if="currentTab === 'installed'"
@@ -50,6 +51,20 @@ const handleUpdateCache = async () => {
         </template>
       </n-tabs>
     </template>
+    <n-flex v-if="themeStore.isMobile" justify="end" class="mb-3">
+      <app-button
+        v-if="currentTab === 'installed'"
+        type="warning"
+        size="small"
+        :disabled="!installedRef?.selectedCount"
+        @click="installedRef?.bulkUpdate()"
+      >
+        {{ $gettext('Update') }}
+      </app-button>
+      <app-button type="primary" size="small" @click="handleUpdateCache">
+        {{ $gettext('Update Cache') }}
+      </app-button>
+    </n-flex>
     <installed-view v-if="currentTab === 'installed'" ref="installedRef" />
     <app-view v-if="currentTab === 'app'" />
     <environment-view v-if="currentTab === 'environment'" />

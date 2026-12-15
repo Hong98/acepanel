@@ -5,6 +5,7 @@ import environment from '@/api/panel/environment'
 import AppButton from '@/components/system/AppButton.vue'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { router } from '@/router'
+import { useThemeStore } from '@/stores'
 import { renderLocalIcon } from '@/utils'
 
 // 环境列表与已安装列表共用的表格列
@@ -13,6 +14,7 @@ export function useEnvColumns(
 ) {
   const { $gettext } = useGettext()
   const { confirmDelete, confirmAction } = useConfirm()
+  const themeStore = useThemeStore()
 
   const handleUpdate = async (type: string, slug: string) => {
     await environment.update(type, slug)
@@ -39,11 +41,11 @@ export function useEnvColumns(
     ellipsis: { tooltip: true },
   }
 
-  const columns: any = [
+  const columns = computed<any[]>(() => [
     {
       key: 'icon',
-      fixed: 'left',
-      width: 80,
+      fixed: themeStore.isMobile ? undefined : ('left' as const),
+      width: themeStore.isMobile ? 56 : 80,
       align: 'center',
       render(row: any) {
         return renderLocalIcon('environment', row.type, { size: 26 })()
@@ -149,7 +151,7 @@ export function useEnvColumns(
         })
       },
     },
-  ]
+  ])
 
   return columns
 }

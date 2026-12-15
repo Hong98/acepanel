@@ -6,22 +6,35 @@ import app from '@/api/panel/app'
 import environment from '@/api/panel/environment'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
+import { useThemeStore } from '@/stores'
 
 import { useAppColumns } from './composables/useAppColumns'
 import { useEnvColumns } from './composables/useEnvColumns'
 
 const { $gettext } = useGettext()
 const { confirmAction } = useConfirm()
+const themeStore = useThemeStore()
+
+const rawAppColumns = useAppColumns({ showStatus: true })
+const rawEnvColumns = useEnvColumns()
 
 // 只有存在更新的行可勾选，表头全选即选中全部可更新项
-const appColumns = [
-  { type: 'selection', fixed: 'left', disabled: (row: any) => !row.update_exist },
-  ...useAppColumns({ showStatus: true }),
-]
-const envColumns = [
-  { type: 'selection', fixed: 'left', disabled: (row: any) => !row.has_update },
-  ...useEnvColumns(),
-]
+const appColumns = computed(() => [
+  {
+    type: 'selection',
+    fixed: themeStore.isMobile ? undefined : ('left' as const),
+    disabled: (row: any) => !row.update_exist,
+  },
+  ...rawAppColumns.value,
+])
+const envColumns = computed(() => [
+  {
+    type: 'selection',
+    fixed: themeStore.isMobile ? undefined : ('left' as const),
+    disabled: (row: any) => !row.has_update,
+  },
+  ...rawEnvColumns.value,
+])
 
 // 不同类型的环境 slug 可能相同
 const envRowKey = (row: any) => `${row.type}:${row.slug}`
