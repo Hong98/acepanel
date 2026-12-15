@@ -10933,7 +10933,7 @@ msgstr "Hoạt động bình thường"
 
 #: src/views/home/IndexView.vue:167
 msgid "Running smoothly"
-msgstr "Hoạt động trơn tru"
+msgstr "Đang hoạt động"
 
 #: src/views/home/IndexView.vue:173
 #: src/views/home/IndexView.vue:892
