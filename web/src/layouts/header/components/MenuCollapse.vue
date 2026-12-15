@@ -8,7 +8,7 @@ const themeStore = useThemeStore()
 </script>
 
 <template>
-  <n-tooltip trigger="hover">
+  <n-tooltip trigger="hover" :disabled="themeStore.isMobile">
     <template #trigger>
       <n-icon cursor-pointer size="22" @click="themeStore.toggleCollapsed()">
         <i-mdi-format-indent-increase v-if="themeStore.sider.collapsed" />
