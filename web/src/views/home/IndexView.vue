@@ -822,7 +822,15 @@ if (import.meta.hot) {
                 <n-skeleton v-if="appLoading" text :repeat="12" />
               </n-card>
               <n-card :segmented="true" size="small" :title="$gettext('Environment Information')">
-                <n-table v-if="systemInfo" :single-line="false">
+                <n-table
+                  v-if="systemInfo"
+                  :single-line="false"
+                  style="table-layout: fixed; width: 100%"
+                >
+                  <colgroup>
+                    <col :style="{ width: isMobile ? '40%' : '38%' }" />
+                    <col :style="{ width: isMobile ? '60%' : '62%' }" />
+                  </colgroup>
                   <tr>
                     <th>{{ $gettext('System Hostname') }}</th>
                     <td>
