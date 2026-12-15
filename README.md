@@ -33,6 +33,26 @@ Mã nguồn: [Hong98/acepanel](https://github.com/Hong98/acepanel) | Kho ứng d
 7. **Mã nguồn mở hoàn toàn:** Tự do tùy biến và phát triển theo giấy phép `BSD-3-Clause`.
 8. **Tích hợp sẵn tiếng Việt:** Mặc định sử dụng tiếng Việt (`vi_VN`) trên toàn bộ giao diện, CLI và bộ kiểm tra dữ liệu.
 
+## Hệ điều hành được hỗ trợ
+
+| Hệ điều hành | Phiên bản | Trạng thái |
+| --- | --- | --- |
+| AlmaLinux | 10 | Khuyên dùng |
+| AlmaLinux | 9 | Hỗ trợ |
+| RockyLinux | 10 | Khuyên dùng |
+| RockyLinux | 9 | Hỗ trợ |
+| Debian | 13 | Khuyên dùng |
+| Debian | 12 | Hỗ trợ |
+| Ubuntu | 26 | Khuyên dùng |
+| Ubuntu | 24 | Hỗ trợ |
+| Ubuntu | 22 | Hỗ trợ |
+| OpenCloudOS | 9 | Hỗ trợ |
+| TencentOS Server | 4 | Hỗ trợ |
+| CentOS Stream | 10 | Không khuyến nghị |
+| CentOS Stream | 9 | Không khuyến nghị |
+
+> Các hệ điều hành không có trong danh sách có thể tự thử cài đặt, nhưng không được hỗ trợ kỹ thuật.
+
 ## Cài đặt nhanh
 
 Hỗ trợ cài đặt trên các bản phân phối Linux phổ biến (`amd64` và `arm64`) có `systemd`. Bản phát hành được lưu trữ tại [Hong98/acepanel](https://github.com/Hong98/acepanel/releases) và kho ứng dụng/template tại [Hong98/acepanel-store](https://github.com/Hong98/acepanel-store).
