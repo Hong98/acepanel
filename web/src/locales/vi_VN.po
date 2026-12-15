@@ -11023,7 +11023,7 @@ msgstr "Hệ điều hành %{ os_name } hiện tại không được hỗ trợ 
 
 #: src/views/home/IndexView.vue:528
 msgid "Sponsor Support"
-msgstr "Hỗ trợ tài trợ"
+msgstr "Tài trợ"
 
 #: src/views/home/IndexView.vue:547
 msgid "Resource Overview"
