@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NInput, NTag } from 'naive-ui'
+import { NButton, NFlex, NInput, NTag } from 'naive-ui'
 import { useGettext } from 'vue3-gettext'
 
 import database from '@/api/panel/database'
@@ -7,6 +7,7 @@ import AppButton from '@/components/system/AppButton.vue'
 import { useBus } from '@/components/system/composables/useBus'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
+import { databaseFeatures } from '@/utils/database'
 
 const props = defineProps<{
   type: string
@@ -16,8 +17,7 @@ const props = defineProps<{
 const { $gettext } = useGettext()
 const { confirmDelete } = useConfirm()
 
-const hasEncoding = computed(() => ['mysql', 'postgresql'].includes(props.type))
-const hasComment = computed(() => ['postgresql'].includes(props.type))
+const features = computed(() => databaseFeatures(props.type))
 
 const columns: any = computed(() => {
   const cols: any[] = [
@@ -35,7 +35,16 @@ const columns: any = computed(() => {
     },
   ]
 
-  if (hasEncoding.value) {
+  if (features.value.access === 'owner') {
+    cols.push({
+      title: $gettext('Owner'),
+      key: 'owner',
+      width: 150,
+      ellipsis: { tooltip: true },
+    })
+  }
+
+  if (features.value.encoding) {
     cols.push({
       title: $gettext('Encoding'),
       key: 'encoding',
@@ -48,7 +57,7 @@ const columns: any = computed(() => {
     })
   }
 
-  if (hasComment.value) {
+  if (features.value.comment) {
     cols.push({
       title: $gettext('Comment'),
       key: 'comment',
@@ -74,35 +83,54 @@ const columns: any = computed(() => {
   cols.push({
     title: $gettext('Actions'),
     key: 'actions',
-    width: 200,
+    width: features.value.access === 'owner' ? 240 : 200,
     hideInExcel: true,
     render(row: any) {
-      return h(
-        AppButton,
-        {
-          size: 'small',
-          type: 'error',
-          onClick: async () => {
-            const ok = await confirmDelete({
-              content: $gettext('Are you sure you want to delete this database?'),
-              countdown: 5,
-            })
-            if (ok) await handleDelete(row.server_id, row.name)
+      return h(NFlex, { size: 'small', align: 'center' }, () => [
+        features.value.access === 'owner' &&
+          h(
+            NButton,
+            {
+              size: 'small',
+              type: 'primary',
+              onClick: () => openOwner(row),
+            },
+            { default: () => $gettext('Change Owner') },
+          ),
+        h(
+          AppButton,
+          {
+            size: 'small',
+            type: 'error',
+            onClick: async () => {
+              const ok = await confirmDelete({
+                content: $gettext('Are you sure you want to delete this database?'),
+                countdown: 5,
+              })
+              if (ok) await handleDelete(row.server_id, row.name)
+            },
           },
-        },
-        { default: () => $gettext('Delete') },
-      )
+          { default: () => $gettext('Delete') },
+        ),
+      ])
     },
   })
 
   return cols
 })
 
+// 读取失败、库未列出的服务器
+const failed = ref<any[]>([])
+
 const { loading, data, page, pageSize, refresh, pagination } = usePagedTable(
   (page, pageSize) => database.list(page, pageSize, props.type, props.keyword),
   {
     watchingStates: [() => props.keyword],
     debounce: [300],
+    data: (res: any) => {
+      failed.value = res.failed ?? []
+      return res.items
+    },
   },
 )
 
@@ -126,10 +154,41 @@ const handleComment = async (row: any) => {
   }
 }
 
+const ownerModalShow = ref(false)
+const ownerModel = ref({ server_id: 0, name: '', owner: '' })
+
+const openOwner = (row: any) => {
+  ownerModel.value = { server_id: row.server_id, name: row.name, owner: row.owner }
+  ownerModalShow.value = true
+}
+
+const handleOwner = async () => {
+  const { server_id, name, owner } = ownerModel.value
+  try {
+    await database.owner(server_id, name, owner)
+  } finally {
+    refresh()
+  }
+  ownerModalShow.value = false
+  window.$message.success($gettext('Modified successfully'))
+}
+
 useBus('database:refresh', refresh)
 </script>
 
 <template>
+  <n-alert v-if="failed.length" type="warning">
+    <n-flex vertical :size="4">
+      <span v-for="item in failed" :key="item.server_id">
+        {{
+          $gettext('Databases on server %{ server } could not be read: %{ error }', {
+            server: item.server,
+            error: item.error,
+          })
+        }}
+      </span>
+    </n-flex>
+  </n-alert>
   <n-data-table
     striped
     remote
@@ -137,11 +196,37 @@ useBus('database:refresh', refresh)
     :loading="loading"
     :columns="columns"
     :data="data"
-    :row-key="(row: any) => row.name"
+    :row-key="(row: any) => `${row.server_id}:${row.name}`"
     v-model:page="page"
     v-model:pageSize="pageSize"
     :pagination="pagination"
   />
+  <app-modal size="sm" v-model:show="ownerModalShow" :title="$gettext('Change Owner')">
+    <n-flex vertical>
+      <n-alert type="warning">
+        {{
+          $gettext(
+            'Only the owner of the database itself is changed. Tables already in it still belong to their previous owners, and the new owner cannot read them by default.',
+          )
+        }}
+      </n-alert>
+      <n-form>
+        <n-form-item :label="$gettext('Database Name')">
+          <n-input :value="ownerModel.name" disabled />
+        </n-form-item>
+        <n-form-item :label="$gettext('Owner')">
+          <n-input
+            v-model:value="ownerModel.owner"
+            @keydown.enter.prevent
+            :placeholder="$gettext('Enter username')"
+          />
+        </n-form-item>
+      </n-form>
+      <app-button type="info" block @click="handleOwner">
+        {{ $gettext('Submit') }}
+      </app-button>
+    </n-flex>
+  </app-modal>
 </template>
 
 <style scoped lang="scss"></style>

@@ -1,6 +1,7 @@
 package common
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,27 +36,30 @@ func decode(t *testing.T, rec *httptest.ResponseRecorder) (msg string, data any)
 func TestServeConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "daemon.json")
+	var logs bytes.Buffer
+	serve := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		ServeConfig(rec, httptest.NewRequest(http.MethodGet, "/config", nil), slog.New(slog.NewJSONHandler(&logs, nil)), gotext.NewLocale("", "en"), "docker", path)
+		return rec
+	}
 
-	// 文件不存在当作空内容，docker 的 daemon.json 默认就不存在
-	rec := httptest.NewRecorder()
-	ServeConfig(rec, path)
+	rec := serve(path)
 	check.Equal(t, rec.Code, http.StatusOK)
 	_, data := decode(t, rec)
 	check.Equal(t, data, "")
 
 	must.NoError(t, os.WriteFile(path, []byte("{}\n"), 0600))
-	rec = httptest.NewRecorder()
-	ServeConfig(rec, path)
+	rec = serve(path)
 	_, data = decode(t, rec)
 	check.Equal(t, data, "{}\n")
 
-	// 其它读取错误要报出来，不能当成空配置让用户保存覆盖
-	rec = httptest.NewRecorder()
-	ServeConfig(rec, dir)
+	rec = serve(dir)
 	check.Equal(t, rec.Code, http.StatusInternalServerError)
+
+	check.Equal(t, strings.Count(logs.String(), `"msg":"app config viewed"`), 3)
+	check.Contains(t, logs.String(), `"app":"docker","path":"`+path+`"`)
 }
 
-// saveConfig 经路由调用 SaveConfig，cancel 用来在生效途中掐断请求
 func saveConfig(
 	t *testing.T,
 	path, body string,
@@ -86,7 +90,6 @@ func TestSaveConfigAppliesWithoutCancel(t *testing.T) {
 	applied := false
 	rec := saveConfig(t, path, `{"config":"port 6380\n"}`, func(ctx context.Context, cancel context.CancelFunc) error {
 		applied = true
-		// 配置已落盘，生效不能跟着请求一起被取消
 		cancel()
 		check.NoError(t, ctx.Err())
 		content, err := os.ReadFile(path)
@@ -111,12 +114,46 @@ func TestSaveConfigReportsApplyError(t *testing.T) {
 	check.Equal(t, msg, "restart failed")
 }
 
+func TestWriteTune(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.conf")
+	var logs bytes.Buffer
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/config_tune", nil)
+	rec := httptest.NewRecorder()
+	applied := false
+	WriteTune(rec, req, slog.New(slog.NewJSONHandler(&logs, nil)), gotext.NewLocale("", "en"), "test", path, "port 6380\n", 0600, func(ctx context.Context) error {
+		applied = true
+		cancel()
+		check.NoError(t, ctx.Err())
+		content, err := os.ReadFile(path)
+		check.NoError(t, err)
+		check.Equal(t, string(content), "port 6380\n")
+		return nil
+	}, slog.String("port", "6380"))
+
+	check.Equal(t, rec.Code, http.StatusOK)
+	check.True(t, applied)
+
+	var entry struct {
+		Msg  string `json:"msg"`
+		App  string `json:"app"`
+		Path string `json:"path"`
+		Port string `json:"port"`
+	}
+	must.NoError(t, json.Unmarshal(logs.Bytes(), &entry))
+	check.Equal(t, entry.Msg, "app config tune saved")
+	check.Equal(t, entry.App, "test")
+	check.Equal(t, entry.Path, path)
+	check.Equal(t, entry.Port, "6380")
+}
+
 func TestWebServerClearErrorLog(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "error.log")
 	s := NewWebServer(gotext.NewLocale("", "en"), slog.New(slog.DiscardHandler), "nginx", webserver.TypeNginx, filepath.Join(dir, "nginx.conf"), logPath)
 
-	// 日志还没生成时没有可清的内容
 	rec := httptest.NewRecorder()
 	s.ClearErrorLog(rec, httptest.NewRequest(http.MethodPost, "/clear_error_log", nil))
 	check.Equal(t, rec.Code, http.StatusOK)

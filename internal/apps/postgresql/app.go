@@ -70,18 +70,15 @@ func (s *App) Route(r chi.Router) {
 	r.Post("/postgres_password", s.SetPostgresPassword)
 	r.Get("/config_tune", s.GetConfigTune)
 	r.Post("/config_tune", s.UpdateConfigTune)
-	// 扩展管理
 	r.Get("/extensions", s.ExtensionList)
 	r.Post("/extensions", s.InstallExtension)
 	r.Delete("/extensions", s.UninstallExtension)
 	r.Post("/extensions/enable", s.EnableExtension)
-	// 性能
 	r.Get("/sessions", s.SessionList)
 	r.Post("/sessions/{pid}/terminate", s.TerminateSession)
 	r.Get("/top_sql", s.TopSQL)
 	r.Post("/top_sql/enable", s.EnableTopSQL)
 	r.Post("/top_sql/reset", s.ResetTopSQL)
-	// 维护
 	r.Get("/databases", s.DatabaseList)
 	r.Get("/bloat", s.BloatList)
 	r.Post("/maintenance", s.RunMaintenance)
@@ -94,13 +91,10 @@ func (s *App) Status(ctx context.Context) string {
 	return types.AggregateAppStatus(ok)
 }
 
-// GetConfig 获取配置
 func (s *App) GetConfig(w http.ResponseWriter, r *http.Request) {
-	s.log.Info(s.t.Get("app config viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "postgresql"), slog.String("path", s.configPath()))
-	common.ServeConfig(w, s.configPath())
+	common.ServeConfig(w, r, s.log, s.t, "postgresql", s.configPath())
 }
 
-// UpdateConfig 保存配置
 func (s *App) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 	oldPort := db.PostgresPort(app.Root)
 	common.SaveConfig(w, r, s.log, s.t, "postgresql", s.configPath(), 0644, func(ctx context.Context) error {
@@ -108,20 +102,16 @@ func (s *App) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// GetUserConfig 获取用户配置
 func (s *App) GetUserConfig(w http.ResponseWriter, r *http.Request) {
-	s.log.Info(s.t.Get("app config viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "postgresql"), slog.String("path", app.Root+"/server/postgresql/data/pg_hba.conf"))
-	common.ServeConfig(w, app.Root+"/server/postgresql/data/pg_hba.conf")
+	common.ServeConfig(w, r, s.log, s.t, "postgresql", app.Root+"/server/postgresql/data/pg_hba.conf")
 }
 
-// UpdateUserConfig 保存用户配置
 func (s *App) UpdateUserConfig(w http.ResponseWriter, r *http.Request) {
 	common.SaveConfig(w, r, s.log, s.t, "postgresql", app.Root+"/server/postgresql/data/pg_hba.conf", 0644, func(ctx context.Context) error {
 		return systemctl.Reload(ctx, "postgresql")
 	})
 }
 
-// Load 获取负载
 func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 	status, _ := systemctl.Status(r.Context(), "postgresql")
 	if !status {
@@ -158,7 +148,7 @@ func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, data)
 }
 
-// Log 获取应用日志路径列表
+// Log 返回日志文件路径列表
 func (s *App) Log(w http.ResponseWriter, r *http.Request) {
 	paths, err := filepath.Glob(app.Root + "/server/postgresql/logs/postgresql-*.log")
 	if err != nil {
@@ -169,7 +159,6 @@ func (s *App) Log(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, paths)
 }
 
-// GetPostgresPassword 获取 postgres 用户密码
 func (s *App) GetPostgresPassword(w http.ResponseWriter, r *http.Request) {
 	password, err := s.settingRepo.Get(biz.SettingKeyPostgresPassword)
 	if err != nil {
@@ -182,7 +171,6 @@ func (s *App) GetPostgresPassword(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, password)
 }
 
-// SetPostgresPassword 设置 postgres 用户密码
 func (s *App) SetPostgresPassword(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[SetPostgresPassword](r)
 	if err != nil {
@@ -192,11 +180,11 @@ func (s *App) SetPostgresPassword(w http.ResponseWriter, r *http.Request) {
 
 	oldPassword, _ := s.settingRepo.Get(biz.SettingKeyPostgresPassword)
 	port := db.PostgresPort(app.Root)
-	// 改完密码还要存进面板库，中途取消会让两边密码对不上
+	// 改密与保存须完整执行，不跟随请求取消
 	ctx := context.WithoutCancel(r.Context())
 	postgres, err := db.NewPostgres(r.Context(), "postgres", oldPassword, "127.0.0.1", port)
 	if err != nil {
-		// 回退到直接修改密码，SQL 要穿过 su 与 psql 两层 shell，逐层整体引用
+		// SQL 经过 su 与 psql 两层 shell，需逐层引用
 		sql := "ALTER USER postgres WITH PASSWORD '" + strings.ReplaceAll(req.Password, "'", "''") + "';"
 		psql := fmt.Sprintf("psql -p %d -c %s", port, shell.Quote(sql))
 		if _, err = shell.Execf(ctx, "su -s /bin/bash - postgres -c %s", shell.Quote(psql)); err != nil {
@@ -205,7 +193,7 @@ func (s *App) SetPostgresPassword(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		defer postgres.Close()
-		if err = postgres.UserPassword(ctx, "postgres", req.Password); err != nil {
+		if err = postgres.UserPassword(ctx, db.User{Name: "postgres"}, req.Password); err != nil {
 			service.Error(w, http.StatusInternalServerError, s.t.Get("failed to set postgres password: %v", err))
 			return
 		}
@@ -223,7 +211,6 @@ func (s *App) SetPostgresPassword(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, nil)
 }
 
-// GetConfigTune 获取 PostgreSQL 配置调整参数
 func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	config, err := io.Read(s.configPath())
 	if err != nil {
@@ -239,7 +226,6 @@ func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, tune)
 }
 
-// UpdateConfigTune 更新 PostgreSQL 配置调整参数
 func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[ConfigTune](r)
 	if err != nil {
@@ -291,12 +277,12 @@ func (s *App) ExtensionList(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, extensions)
 }
 
-// InstallExtension 安装扩展（异步任务）
+// InstallExtension 以后台任务安装扩展
 func (s *App) InstallExtension(w http.ResponseWriter, r *http.Request) {
 	s.queueExtension(w, r, "install")
 }
 
-// UninstallExtension 卸载扩展（异步任务）
+// UninstallExtension 以后台任务卸载扩展
 func (s *App) UninstallExtension(w http.ResponseWriter, r *http.Request) {
 	s.queueExtension(w, r, "uninstall")
 }
@@ -334,7 +320,6 @@ func (s *App) EnableExtension(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, nil)
 }
 
-// SessionList 获取会话列表
 func (s *App) SessionList(w http.ResponseWriter, r *http.Request) {
 	postgres, err := s.connect(r.Context())
 	if err != nil {
@@ -343,7 +328,10 @@ func (s *App) SessionList(w http.ResponseWriter, r *http.Request) {
 	}
 	defer postgres.Close()
 
-	rows, err := postgres.Query(r.Context(), `
+	sessions, err := common.QueryRows(r.Context(), postgres, func(item *Session) []any {
+		return []any{&item.PID, &item.Database, &item.User, &item.ClientAddr, &item.State,
+			&item.WaitEventType, &item.WaitEvent, &item.BlockedBy, &item.XactSeconds, &item.QuerySeconds, &item.Query}
+	}, `
 		SELECT a.pid, coalesce(a.datname,''), coalesce(a.usename,''), coalesce(a.client_addr::text,''),
 		       coalesce(a.state,''), coalesce(a.wait_event_type,''), coalesce(a.wait_event,''),
 		       coalesce(array_to_string(pg_blocking_pids(a.pid),','),''),
@@ -357,29 +345,12 @@ func (s *App) SessionList(w http.ResponseWriter, r *http.Request) {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
-	defer func() { _ = rows.Close() }()
-
-	sessions := make([]Session, 0)
-	for rows.Next() {
-		var item Session
-		if err = rows.Scan(&item.PID, &item.Database, &item.User, &item.ClientAddr, &item.State,
-			&item.WaitEventType, &item.WaitEvent, &item.BlockedBy, &item.XactSeconds, &item.QuerySeconds, &item.Query); err != nil {
-			service.Error(w, http.StatusInternalServerError, "%v", err)
-			return
-		}
-		sessions = append(sessions, item)
-	}
-	if err = rows.Err(); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
 
 	s.log.Info(s.t.Get("postgresql session list viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "postgresql"))
 
 	service.Success(w, sessions)
 }
 
-// TerminateSession 终止会话
 func (s *App) TerminateSession(w http.ResponseWriter, r *http.Request) {
 	pid := cast.ToInt64(chi.URLParam(r, "pid"))
 	if pid <= 0 {
@@ -419,8 +390,10 @@ func (s *App) TopSQL(w http.ResponseWriter, r *http.Request) {
 	}
 	defer postgres.Close()
 
-	// 排序字段即列别名，queryid 让同值的行在翻页时顺序固定
-	rows, err := postgres.Query(r.Context(), fmt.Sprintf(`
+	// 按列别名排序，queryid 保证翻页顺序稳定
+	items, err := common.QueryRows(r.Context(), postgres, func(item *TopSQLItem) []any {
+		return []any{&item.Database, &item.Calls, &item.TotalMs, &item.MeanMs, &item.Rows, &item.HitRate, &item.Query}
+	}, fmt.Sprintf(`
 		SELECT coalesce(d.datname,''), s.calls AS calls, round(s.total_exec_time)::bigint AS total_ms,
 		       round(s.mean_exec_time::numeric,2)::float8 AS mean_ms, s.rows AS rows,
 		       coalesce(round(100.0*s.shared_blks_hit/nullif(s.shared_blks_hit+s.shared_blks_read,0),1),0)::float8 AS hit_rate,
@@ -438,21 +411,6 @@ func (s *App) TopSQL(w http.ResponseWriter, r *http.Request) {
 			service.Success(w, TopSQL{Enabled: false, Items: []TopSQLItem{}})
 			return
 		}
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-	defer func() { _ = rows.Close() }()
-
-	items := make([]TopSQLItem, 0)
-	for rows.Next() {
-		var item TopSQLItem
-		if err = rows.Scan(&item.Database, &item.Calls, &item.TotalMs, &item.MeanMs, &item.Rows, &item.HitRate, &item.Query); err != nil {
-			service.Error(w, http.StatusInternalServerError, "%v", err)
-			return
-		}
-		items = append(items, item)
-	}
-	if err = rows.Err(); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
@@ -476,7 +434,7 @@ func (s *App) EnableTopSQL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 将 pg_stat_statements 加入 shared_preload_libraries，重启后生效
+	// shared_preload_libraries 需重启才生效
 	var libs []string
 	for lib := range strings.SplitSeq(confval.Postgres.Get(config, "shared_preload_libraries"), ",") {
 		if lib = strings.TrimSpace(lib); lib != "" {
@@ -538,23 +496,9 @@ func (s *App) DatabaseList(w http.ResponseWriter, r *http.Request) {
 	}
 	defer postgres.Close()
 
-	rows, err := postgres.Query(r.Context(), `SELECT datname FROM pg_database WHERE datallowconn ORDER BY datname`)
+	databases, err := common.QueryRows(r.Context(), postgres, func(name *string) []any { return []any{name} },
+		`SELECT datname FROM pg_database WHERE datallowconn ORDER BY datname`)
 	if err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-	defer func() { _ = rows.Close() }()
-
-	databases := make([]string, 0)
-	for rows.Next() {
-		var name string
-		if err = rows.Scan(&name); err != nil {
-			service.Error(w, http.StatusInternalServerError, "%v", err)
-			return
-		}
-		databases = append(databases, name)
-	}
-	if err = rows.Err(); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
@@ -577,7 +521,7 @@ func (s *App) BloatList(w http.ResponseWriter, r *http.Request) {
 	}
 	defer postgres.Close()
 
-	// 排序表达式与列表展示的值一致，从未执行过的时间排在最早
+	// 排序表达式须与展示值一致
 	orderBy := map[string]string{
 		"size":         "pg_total_relation_size(relid)",
 		"live_tuples":  "n_live_tup",
@@ -586,8 +530,11 @@ func (s *App) BloatList(w http.ResponseWriter, r *http.Request) {
 		"last_vacuum":  "coalesce(last_vacuum,last_autovacuum,'-infinity')",
 		"last_analyze": "coalesce(last_analyze,last_autoanalyze,'-infinity')",
 	}
-	// relid 让同值的行在翻页时顺序固定
-	rows, err := postgres.Query(r.Context(), fmt.Sprintf(`
+	// relid 保证翻页顺序稳定
+	items, err := common.QueryRows(r.Context(), postgres, func(item *BloatItem) []any {
+		return []any{&item.Schema, &item.Table, &item.Size, &item.SizeBytes, &item.LiveTuples, &item.DeadTuples,
+			&item.DeadRate, &item.LastVacuum, &item.LastAutovacuum, &item.LastAnalyze, &item.LastAutoanalyz}
+	}, fmt.Sprintf(`
 		SELECT schemaname, relname, pg_size_pretty(pg_total_relation_size(relid)),
 		       pg_total_relation_size(relid), n_live_tup, n_dead_tup,
 		       coalesce(round(100.0*n_dead_tup/nullif(n_live_tup+n_dead_tup,0),1),0)::float8,
@@ -597,22 +544,6 @@ func (s *App) BloatList(w http.ResponseWriter, r *http.Request) {
 		ORDER BY %s %s, relid LIMIT $1 OFFSET $2`, orderBy[cmp.Or(req.Sort, "dead_tuples")], cmp.Or(req.Order, "desc")),
 		req.Limit, (req.Page-1)*req.Limit)
 	if err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-	defer func() { _ = rows.Close() }()
-
-	items := make([]BloatItem, 0)
-	for rows.Next() {
-		var item BloatItem
-		if err = rows.Scan(&item.Schema, &item.Table, &item.Size, &item.SizeBytes, &item.LiveTuples, &item.DeadTuples,
-			&item.DeadRate, &item.LastVacuum, &item.LastAutovacuum, &item.LastAnalyze, &item.LastAutoanalyz); err != nil {
-			service.Error(w, http.StatusInternalServerError, "%v", err)
-			return
-		}
-		items = append(items, item)
-	}
-	if err = rows.Err(); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
@@ -632,7 +563,7 @@ func (s *App) BloatList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// RunMaintenance 对表执行维护操作（异步任务）
+// RunMaintenance 以后台任务执行表维护
 func (s *App) RunMaintenance(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[MaintenanceRun](r)
 	if err != nil {
@@ -715,42 +646,15 @@ func (s *App) WalStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slotRows, err := postgres.Query(r.Context(), `SELECT slot_name, slot_type, active, coalesce(pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)),'') FROM pg_replication_slots`)
-	if err != nil {
+	if wal.Slots, err = common.QueryRows(r.Context(), postgres, func(slot *ReplicationSlot) []any {
+		return []any{&slot.Name, &slot.Type, &slot.Active, &slot.RetainedWal}
+	}, `SELECT slot_name, slot_type, active, coalesce(pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)),'') FROM pg_replication_slots`); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
-	defer func() { _ = slotRows.Close() }()
-	wal.Slots = make([]ReplicationSlot, 0)
-	for slotRows.Next() {
-		var slot ReplicationSlot
-		if err = slotRows.Scan(&slot.Name, &slot.Type, &slot.Active, &slot.RetainedWal); err != nil {
-			service.Error(w, http.StatusInternalServerError, "%v", err)
-			return
-		}
-		wal.Slots = append(wal.Slots, slot)
-	}
-	if err = slotRows.Err(); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	replRows, err := postgres.Query(r.Context(), `SELECT coalesce(client_addr::text,''), coalesce(state,''), coalesce(sync_state,''), coalesce(pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)),'') FROM pg_stat_replication`)
-	if err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-	defer func() { _ = replRows.Close() }()
-	wal.Replications = make([]Replication, 0)
-	for replRows.Next() {
-		var repl Replication
-		if err = replRows.Scan(&repl.ClientAddr, &repl.State, &repl.SyncState, &repl.Lag); err != nil {
-			service.Error(w, http.StatusInternalServerError, "%v", err)
-			return
-		}
-		wal.Replications = append(wal.Replications, repl)
-	}
-	if err = replRows.Err(); err != nil {
+	if wal.Replications, err = common.QueryRows(r.Context(), postgres, func(repl *Replication) []any {
+		return []any{&repl.ClientAddr, &repl.State, &repl.SyncState, &repl.Lag}
+	}, `SELECT coalesce(client_addr::text,''), coalesce(state,''), coalesce(sync_state,''), coalesce(pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)),'') FROM pg_stat_replication`); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
@@ -758,7 +662,6 @@ func (s *App) WalStatus(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, wal)
 }
 
-// DropReplicationSlot 删除复制槽
 func (s *App) DropReplicationSlot(w http.ResponseWriter, r *http.Request) {
 	slot := chi.URLParam(r, "slot")
 	if slot == "" {
@@ -787,9 +690,9 @@ func (s *App) configPath() string {
 	return app.Root + "/server/postgresql/data/postgresql.conf"
 }
 
-// applyConfig 让已落盘的 PostgreSQL 配置生效，oldPort 是写入前的端口
+// applyConfig 使已写入的配置生效，oldPort 为写入前的端口
 func (s *App) applyConfig(ctx context.Context, oldPort uint) error {
-	// 改端口后还要回写面板记录，整段不跟随请求取消
+	// 重启与回写端口须完整执行，不跟随请求取消
 	ctx = context.WithoutCancel(ctx)
 	newPort := db.PostgresPort(app.Root)
 	if oldPort == newPort {
@@ -801,8 +704,8 @@ func (s *App) applyConfig(ctx context.Context, oldPort uint) error {
 	return s.databaseServerRepo.UpdatePort("local_postgresql", newPort)
 }
 
-// connect 以 postgres 超级用户连接指定数据库，默认 postgres 库
-func (s *App) connect(ctx context.Context, database ...string) (db.Operator, error) {
+// connect 以 postgres 用户连接数据库，默认 postgres 库
+func (s *App) connect(ctx context.Context, database ...string) (*db.Postgres, error) {
 	password, err := s.settingRepo.Get(biz.SettingKeyPostgresPassword)
 	if err != nil {
 		return nil, err
@@ -813,13 +716,11 @@ func (s *App) connect(ctx context.Context, database ...string) (db.Operator, err
 
 func (s *App) tuneFields(t *ConfigTune) []confval.Field {
 	return []confval.Field{
-		// 连接设置
 		{Key: "listen_addresses", Value: &t.ListenAddresses},
 		{Key: "port", Value: &t.Port},
 		{Key: "max_connections", Value: &t.MaxConnections},
 		{Key: "superuser_reserved_connections", Value: &t.SuperuserReservedConnections},
 		{Key: "idle_in_transaction_session_timeout", Value: &t.IdleInTransactionSessionTimeout},
-		// 内存设置
 		{Key: "shared_buffers", Value: &t.SharedBuffers},
 		{Key: "work_mem", Value: &t.WorkMem},
 		{Key: "hash_mem_multiplier", Value: &t.HashMemMultiplier},
@@ -827,7 +728,6 @@ func (s *App) tuneFields(t *ConfigTune) []confval.Field {
 		{Key: "temp_buffers", Value: &t.TempBuffers},
 		{Key: "effective_cache_size", Value: &t.EffectiveCacheSize},
 		{Key: "huge_pages", Value: &t.HugePages},
-		// WAL 设置
 		{Key: "wal_level", Value: &t.WalLevel},
 		{Key: "max_wal_senders", Value: &t.MaxWalSenders},
 		{Key: "wal_buffers", Value: &t.WalBuffers},
@@ -837,36 +737,31 @@ func (s *App) tuneFields(t *ConfigTune) []confval.Field {
 		{Key: "min_wal_size", Value: &t.MinWalSize},
 		{Key: "checkpoint_timeout", Value: &t.CheckpointTimeout},
 		{Key: "checkpoint_completion_target", Value: &t.CheckpointCompletionTarget},
-		// 查询优化
 		{Key: "default_statistics_target", Value: &t.DefaultStatisticsTarget},
 		{Key: "random_page_cost", Value: &t.RandomPageCost},
 		{Key: "effective_io_concurrency", Value: &t.EffectiveIoConcurrency},
 		{Key: "maintenance_io_concurrency", Value: &t.MaintenanceIoConcurrency},
-		// 并行设置
 		{Key: "max_worker_processes", Value: &t.MaxWorkerProcesses},
 		{Key: "max_parallel_workers", Value: &t.MaxParallelWorkers},
 		{Key: "max_parallel_workers_per_gather", Value: &t.MaxParallelWorkersPerGather},
 		{Key: "max_parallel_maintenance_workers", Value: &t.MaxParallelMaintenanceWorkers},
-		// 自动清理
 		{Key: "autovacuum_max_workers", Value: &t.AutovacuumMaxWorkers},
 		{Key: "autovacuum_work_mem", Value: &t.AutovacuumWorkMem},
 		{Key: "autovacuum_vacuum_cost_limit", Value: &t.AutovacuumVacuumCostLimit},
 		{Key: "autovacuum_vacuum_scale_factor", Value: &t.AutovacuumVacuumScaleFactor},
 		{Key: "autovacuum_analyze_scale_factor", Value: &t.AutovacuumAnalyzeScaleFactor},
-		// 日志设置
 		{Key: "log_destination", Value: &t.LogDestination},
 		{Key: "log_statement", Value: &t.LogStatement},
 		{Key: "log_min_duration_statement", Value: &t.LogMinDurationStatement},
 		{Key: "log_lock_waits", Value: &t.LogLockWaits},
 		{Key: "log_temp_files", Value: &t.LogTempFiles},
 		{Key: "log_timezone", Value: &t.LogTimezone},
-		// IO 与存储设置
 		{Key: "io_method", Value: &t.IoMethod},
 		{Key: "default_toast_compression", Value: &t.DefaultToastCompression},
 	}
 }
 
-// queueExtension 把扩展的安装或卸载排进任务队列，action 是安装脚本的子命令
+// queueExtension 排队执行扩展脚本的 action 子命令
 func (s *App) queueExtension(w http.ResponseWriter, r *http.Request, action string) {
 	req, err := service.Bind[ExtensionSlug](r)
 	if err != nil {
@@ -888,7 +783,7 @@ func (s *App) queueExtension(w http.ResponseWriter, r *http.Request, action stri
 	task.Key = "postgresql:extension:" + req.Slug
 	task.Name = name
 	task.Status = biz.TaskStatusWaiting
-	task.Shell = fmt.Sprintf(`curl -sSLm 10 --retry 3 'https://%s/postgresql/extensions/%s.sh' | bash -s -- '%s'`, s.conf.App.DownloadEndpoint, url.PathEscape(req.Slug), action)
+	task.Shell = shell.RemoteScript(fmt.Sprintf("https://%s/postgresql/extensions/%s.sh", s.conf.App.DownloadEndpoint, url.PathEscape(req.Slug)), action)
 	if err = s.taskRepo.Push(task); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
@@ -906,7 +801,6 @@ func (s *App) checkExtension(slug string) bool {
 	})
 }
 
-// getExtensions 返回所有扩展定义
 func (s *App) getExtensions() []Extension {
 	return []Extension{
 		{Name: "pgvector", Slug: "pgvector", ExtName: "vector", Description: s.t.Get("Vector similarity search")},

@@ -20,7 +20,8 @@ const hostname = ref('')
 const hosts = ref('')
 const timezone = ref('')
 const timezones = ref<any[]>([])
-const time = ref(DateTime.now().toMillis())
+// 留空表示不改时间
+const time = ref<number | null>(null)
 const syncServer = ref('')
 const ntpServers = ref<string[]>([])
 const builtinNtpServers = ref<string[]>([])
@@ -60,11 +61,13 @@ const handleUpdateHost = async () => {
   window.$message.success($gettext('Saved successfully'))
 }
 
+// 先改时区，所选时间才会按新时区设置
 const handleUpdateTime = async () => {
-  await Promise.all([
-    system.updateTime(String(DateTime.fromMillis(time.value).toISO())),
-    system.updateTimezone(timezone.value),
-  ])
+  await system.updateTimezone(timezone.value)
+  if (time.value !== null) {
+    await system.updateTime(String(DateTime.fromMillis(time.value).toISO()))
+    time.value = null
+  }
   window.$message.success($gettext('Saved successfully'))
 }
 
@@ -97,9 +100,8 @@ const saveNtpServers = async (servers: string[]) => {
   window.$message.success($gettext('Saved successfully'))
 }
 
-// 校验不通过时同步返回，避免保存按钮闪一下加载图标
+// 校验不通过时同步返回，避免按钮闪现加载态
 const handleSaveNtpServers = () => {
-  // 过滤空字符串
   const servers = editingNtpServers.value.filter((s) => s.trim() !== '')
   if (servers.length === 0) {
     window.$message.error($gettext('At least one NTP server is required'))
@@ -196,7 +198,6 @@ const handleSaveNtpServers = () => {
     </n-tab-pane>
   </n-tabs>
 
-  <!-- NTP 服务器配置弹窗 -->
   <app-modal v-model:show="showNtpModal" :title="$gettext('System NTP Server Configuration')">
     <n-flex vertical>
       <n-alert v-if="ntpServiceType === 'unknown'" type="warning">

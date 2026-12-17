@@ -4,6 +4,7 @@ import { useGettext } from 'vue3-gettext'
 
 import container from '@/api/panel/container'
 import AppButton from '@/components/system/AppButton.vue'
+import { useBulkDelete } from '@/components/system/composables/useBulkDelete'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
 import { formatDateTime } from '@/utils'
@@ -11,12 +12,14 @@ import { formatDateTime } from '@/utils'
 const { $gettext } = useGettext()
 const { confirmDelete } = useConfirm()
 
-const createModel = ref({
+const defaultModel = () => ({
   name: '',
   driver: 'local',
   options: [],
   labels: [],
 })
+
+const createModel = ref(defaultModel())
 
 const options = [{ label: 'local', value: 'local' }]
 
@@ -103,26 +106,18 @@ const handlePrune = async () => {
   window.$message.success($gettext('Cleanup successful'))
 }
 
-const handleBulkDelete = async () => {
-  const promises = selectedRowKeys.value.map((name: any) => container.volumeRemove(name))
-  await Promise.all(promises)
+const handleBulkDelete = useBulkDelete(
+  selectedRowKeys,
+  (name: string) => container.volumeRemove(name),
+  refresh,
+)
 
-  selectedRowKeys.value = []
+const handleCreate = async () => {
+  await container.volumeCreate(createModel.value)
+  createModal.value = false
+  createModel.value = defaultModel()
   refresh()
-  window.$message.success($gettext('Deleted successfully'))
-}
-
-const handleCreate = () => {
-  loading.value = true
-  useRequest(container.volumeCreate(createModel.value))
-    .onSuccess(() => {
-      refresh()
-      window.$message.success($gettext('Created successfully'))
-    })
-    .onComplete(() => {
-      loading.value = false
-      createModal.value = false
-    })
+  window.$message.success($gettext('Created successfully'))
 }
 </script>
 
@@ -192,8 +187,8 @@ const handleCreate = () => {
         />
       </n-form-item>
     </n-form>
-    <n-button type="info" block :loading="loading" :disabled="loading" @click="handleCreate">
+    <app-button type="info" block @click="handleCreate">
       {{ $gettext('Submit') }}
-    </n-button>
+    </app-button>
   </app-modal>
 </template>

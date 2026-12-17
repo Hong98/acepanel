@@ -3,7 +3,6 @@ package data
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/leonelquinteros/gotext"
 	"gorm.io/gorm"
@@ -104,7 +103,6 @@ func (r *databaseElasticsearchRepo) DocumentDelete(ctx context.Context, req *req
 	return client.DocumentDelete(ctx, req.Index, req.ID)
 }
 
-// getClient 根据服务器 ID 创建 Elasticsearch 客户端
 func (r *databaseElasticsearchRepo) getClient(ctx context.Context, serverID uint) (*db.Elasticsearch, error) {
 	server := new(biz.DatabaseServer)
 	if err := r.orm.Where("id = ?", serverID).First(server).Error; err != nil {
@@ -114,7 +112,7 @@ func (r *databaseElasticsearchRepo) getClient(ctx context.Context, serverID uint
 		return nil, errors.New(r.t.Get("server is not Elasticsearch type"))
 	}
 
-	client, err := db.NewElasticsearch(ctx, fmt.Sprintf("%s:%d", server.Host, server.Port), server.Username, server.Password)
+	client, err := db.NewElasticsearch(ctx, server.Address(), server.Username, server.Password)
 	if err != nil {
 		return nil, errors.New(r.t.Get("failed to connect to Elasticsearch: %v", err))
 	}

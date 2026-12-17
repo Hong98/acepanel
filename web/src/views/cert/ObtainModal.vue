@@ -27,13 +27,12 @@ const errorMsg = ref('')
 const isComplete = ref(false)
 let currentWs: WebSocket | null = null
 
-// 续签与刷新共用续签接口，后端按证书来源决定走 ACME 还是重新读取文件
 const texts = computed(() => {
   switch (props.mode) {
     case 'renew':
       return { title: $gettext('Renew Certificate'), success: $gettext('Renewal successful') }
     case 'refresh':
-      // 设置页的同名按钮是重新签发面板证书，加上下文让两处可以分开翻译
+      // 与设置页重签面板证书的同名按钮区分翻译
       return {
         title: $pgettext('cert from path', 'Refresh Certificate'),
         success: $gettext('Refreshed successfully'),
@@ -62,6 +61,7 @@ const handleWsObtainOrRenew = () => {
   loading.value = true
   resetState()
 
+  // 刷新共用续签接口，后端按证书来源处理
   const wsFactory = props.mode === 'obtain' ? ws.certObtain : ws.certRenew
   wsFactory(id.value)
     .then((socket) => {
@@ -77,7 +77,6 @@ const handleWsObtainOrRenew = () => {
           isComplete.value = true
           loading.value = false
           window.$bus.emit('cert:refresh-cert')
-          window.$bus.emit('cert:refresh-async')
           window.$message.success(texts.value.success)
         } else if (data.status === 'error') {
           errorMsg.value = data.msg
@@ -117,7 +116,6 @@ const handleSubmit = () => {
     useRequest(cert.obtainSelfSigned(id.value))
       .onSuccess(() => {
         window.$bus.emit('cert:refresh-cert')
-        window.$bus.emit('cert:refresh-async')
         show.value = false
         window.$message.success($gettext('Issuance successful'))
       })

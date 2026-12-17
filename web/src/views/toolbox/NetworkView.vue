@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import type { DataTableSortState } from 'naive-ui'
 import { NTag } from 'naive-ui'
 import { useGettext } from 'vue3-gettext'
 
 import toolboxNetwork, { type NetworkListParams } from '@/api/panel/toolbox-network'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
+import { useRemoteSort } from '@/components/system/composables/useRemoteSort'
 import { useResponsive } from '@/components/system/composables/useResponsive'
 
 import InterfaceView from './network/InterfaceView.vue'
@@ -13,20 +13,13 @@ const { $gettext } = useGettext()
 const { isMobile } = useResponsive()
 const currentTab = ref('connections')
 
-// 排序状态
-const sortState = ref<DataTableSortState | null>(null)
-const sortKeyMapOrder = computed(() => {
-  if (!sortState.value || !sortState.value.order) return {}
-  return { [sortState.value.columnKey]: sortState.value.order }
-})
+const { sortState, sortParams, sortOrderOf, handleSorterChange } = useRemoteSort()
 
-// 筛选状态
 const stateFilter = ref<string[]>([])
 const pidSearch = ref('')
 const processSearch = ref('')
 const portSearch = ref('')
 
-// 状态选项
 const stateOptions = [
   { label: 'LISTEN', value: 'LISTEN' },
   { label: 'ESTABLISHED', value: 'ESTABLISHED' },
@@ -41,7 +34,6 @@ const stateOptions = [
   { label: 'NONE', value: 'NONE' },
 ]
 
-// 渲染状态标签
 const renderState = (state: string) => {
   switch (state) {
     case 'LISTEN':
@@ -67,14 +59,14 @@ const columns = computed<any[]>(() => [
     title: $gettext('Type'),
     key: 'type',
     width: 100,
-    sortOrder: sortKeyMapOrder.value.type || false,
+    sortOrder: sortOrderOf('type'),
     sorter: true,
   },
   {
     title: 'PID',
     key: 'pid',
     width: 120,
-    sortOrder: sortKeyMapOrder.value.pid || false,
+    sortOrder: sortOrderOf('pid'),
     sorter: true,
   },
   {
@@ -82,7 +74,7 @@ const columns = computed<any[]>(() => [
     key: 'process',
     minWidth: 300,
     resizable: true,
-    sortOrder: sortKeyMapOrder.value.process || false,
+    sortOrder: sortOrderOf('process'),
     sorter: true,
     ellipsis: { tooltip: true },
   },
@@ -108,29 +100,12 @@ const columns = computed<any[]>(() => [
   },
 ])
 
-// 处理排序变化
-const handleSorterChange = (sorter: DataTableSortState | DataTableSortState[] | null) => {
-  if (Array.isArray(sorter)) {
-    sortState.value = sorter[0] || null
-  } else {
-    sortState.value = sorter
-  }
-}
-
-// 分页获取列表
 const { loading, data, page, pageSize, reload, pagination } = usePagedTable(
   (page, pageSize) => {
-    const sort = sortState.value?.columnKey as string | undefined
-    const order = sortState.value?.order
-      ? sortState.value.order === 'descend'
-        ? 'desc'
-        : 'asc'
-      : undefined
     const params: NetworkListParams = {
       page,
       limit: pageSize,
-      sort,
-      order,
+      ...sortParams.value,
       state: stateFilter.value.length ? stateFilter.value.join(',') : undefined,
       pid: pidSearch.value || undefined,
       process: processSearch.value || undefined,
@@ -141,7 +116,7 @@ const { loading, data, page, pageSize, reload, pagination } = usePagedTable(
   {
     initialPageSize: 50,
     watchingStates: [sortState, stateFilter, pidSearch, processSearch, portSearch],
-    // 三个搜索框每敲一个字就请求一次，防抖避免刷接口与操作日志
+    // 搜索框防抖，避免逐字请求和刷操作日志
     debounce: [0, 0, 300, 300, 300],
     pageSizes: [50, 100, 200, 500],
   },
@@ -152,7 +127,6 @@ const { loading, data, page, pageSize, reload, pagination } = usePagedTable(
   <n-tabs v-model:value="currentTab" type="line" :placement="isMobile ? 'top' : 'left'" animated>
     <n-tab-pane name="connections" :tab="$gettext('Network Connections')">
       <n-flex vertical :size="16">
-        <!-- 工具栏 -->
         <n-flex :size="12" :wrap="true">
           <n-select
             v-model:value="stateFilter"
@@ -196,7 +170,6 @@ const { loading, data, page, pageSize, reload, pagination } = usePagedTable(
           <n-button @click="reload" type="primary" ghost>{{ $gettext('Refresh') }}</n-button>
         </n-flex>
 
-        <!-- 网络连接列表 -->
         <n-data-table
           striped
           remote

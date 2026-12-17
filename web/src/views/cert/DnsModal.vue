@@ -19,7 +19,7 @@ interface CredentialField {
   placeholder: string
 }
 
-// 各服务商的凭据字段，顺序即表单中的展示顺序
+// 数组顺序即表单展示顺序
 const credentialFields: Record<string, CredentialField[]> = {
   aliyun: [
     { key: 'ak', label: 'AccessKey ID', placeholder: $gettext('Enter Aliyun AccessKey ID') },
@@ -98,7 +98,6 @@ const handleSubmit = async () => {
     : cert.dnsCreate(model.value)
   await req
   window.$bus.emit('cert:refresh-dns')
-  window.$bus.emit('cert:refresh-async')
   show.value = false
   window.$message.success(
     isEdit.value ? $gettext('Update successful') : $gettext('Created successfully'),

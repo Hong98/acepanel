@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -23,6 +22,7 @@ import (
 	"github.com/acepanel/panel/v3/internal/service"
 	"github.com/acepanel/panel/v3/pkg/config"
 	"github.com/acepanel/panel/v3/pkg/io"
+	"github.com/acepanel/panel/v3/pkg/shell"
 	"github.com/acepanel/panel/v3/pkg/systemctl"
 	"github.com/acepanel/panel/v3/pkg/types"
 )
@@ -44,10 +44,8 @@ func (s *App) Route(r chi.Router) {
 	r.Post("/config", s.UpdateConfig)
 	r.Get("/config_tune", s.GetConfigTune)
 	r.Post("/config_tune", s.UpdateConfigTune)
-	// Alertmanager 配置
 	r.Get("/alertmanager_config", s.GetAlertmanagerConfig)
 	r.Post("/alertmanager_config", s.UpdateAlertmanagerConfig)
-	// Exporters 管理
 	r.Get("/exporters", s.ExporterList)
 	r.Post("/exporters", s.InstallExporter)
 	r.Delete("/exporters", s.UninstallExporter)
@@ -109,16 +107,13 @@ func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *App) GetConfig(w http.ResponseWriter, r *http.Request) {
-	confPath := app.Root + "/server/prometheus/prometheus.yml"
-	s.log.Info(s.t.Get("app config viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "prometheus"), slog.String("path", confPath))
-	common.ServeConfig(w, confPath)
+	common.ServeConfig(w, r, s.log, s.t, "prometheus", app.Root+"/server/prometheus/prometheus.yml")
 }
 
 func (s *App) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 	common.SaveConfig(w, r, s.log, s.t, "prometheus", app.Root+"/server/prometheus/prometheus.yml", 0644, common.Restart("prometheus"))
 }
 
-// GetConfigTune 获取 Prometheus 全局配置调整参数
 func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	confPath := app.Root + "/server/prometheus/prometheus.yml"
 	cfg, _ := confval.LoadYAML(confPath)
@@ -134,7 +129,6 @@ func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, tune)
 }
 
-// UpdateConfigTune 更新 Prometheus 全局配置调整参数
 func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[ConfigTune](r)
 	if err != nil {
@@ -159,29 +153,13 @@ func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err = io.Write(confPath, string(data), 0644); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	if err = systemctl.Restart(r.Context(), "prometheus"); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("app config tune saved"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "prometheus"), slog.String("scrape_interval", req.ScrapeInterval), slog.String("evaluation_interval", req.EvaluationInterval), slog.String("scrape_timeout", req.ScrapeTimeout))
-
-	service.Success(w, nil)
+	common.WriteTune(w, r, s.log, s.t, "prometheus", confPath, string(data), 0644, common.Restart("prometheus"), slog.String("scrape_interval", req.ScrapeInterval), slog.String("evaluation_interval", req.EvaluationInterval), slog.String("scrape_timeout", req.ScrapeTimeout))
 }
 
-// GetAlertmanagerConfig 获取 Alertmanager 配置
 func (s *App) GetAlertmanagerConfig(w http.ResponseWriter, r *http.Request) {
-	confPath := app.Root + "/server/prometheus/alertmanager/alertmanager.yml"
-	s.log.Info(s.t.Get("app config viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "prometheus"), slog.String("path", confPath))
-	common.ServeConfig(w, confPath)
+	common.ServeConfig(w, r, s.log, s.t, "prometheus", app.Root+"/server/prometheus/alertmanager/alertmanager.yml")
 }
 
-// UpdateAlertmanagerConfig 更新 Alertmanager 配置
 func (s *App) UpdateAlertmanagerConfig(w http.ResponseWriter, r *http.Request) {
 	common.SaveConfig(w, r, s.log, s.t, "prometheus", app.Root+"/server/prometheus/alertmanager/alertmanager.yml", 0644, common.Restart("alertmanager"))
 }
@@ -202,32 +180,28 @@ func (s *App) ExporterList(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, exporters)
 }
 
-// InstallExporter 安装 Exporter（异步任务）
+// InstallExporter 以后台任务安装 Exporter
 func (s *App) InstallExporter(w http.ResponseWriter, r *http.Request) {
 	s.queueExporter(w, r, "install")
 }
 
-// UninstallExporter 卸载 Exporter（异步任务）
+// UninstallExporter 以后台任务卸载 Exporter
 func (s *App) UninstallExporter(w http.ResponseWriter, r *http.Request) {
 	s.queueExporter(w, r, "uninstall")
 }
 
-// StartExporter 启动 Exporter
 func (s *App) StartExporter(w http.ResponseWriter, r *http.Request) {
 	s.controlExporter(w, r, systemctl.Start, s.t.Get("prometheus exporter started"))
 }
 
-// StopExporter 停止 Exporter
 func (s *App) StopExporter(w http.ResponseWriter, r *http.Request) {
 	s.controlExporter(w, r, systemctl.Stop, s.t.Get("prometheus exporter stopped"))
 }
 
-// RestartExporter 重启 Exporter
 func (s *App) RestartExporter(w http.ResponseWriter, r *http.Request) {
 	s.controlExporter(w, r, systemctl.Restart, s.t.Get("prometheus exporter restarted"))
 }
 
-// GetExporterConfig 获取 Exporter 配置
 func (s *App) GetExporterConfig(w http.ResponseWriter, r *http.Request) {
 	slug := chi.URLParam(r, "slug")
 	if !s.checkExporter(slug) {
@@ -248,7 +222,6 @@ func (s *App) GetExporterConfig(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, conf)
 }
 
-// UpdateExporterConfig 更新 Exporter 配置
 func (s *App) UpdateExporterConfig(w http.ResponseWriter, r *http.Request) {
 	slug := chi.URLParam(r, "slug")
 	if !s.checkExporter(slug) {
@@ -283,7 +256,7 @@ func (s *App) UpdateExporterConfig(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, nil)
 }
 
-// queueExporter 把 Exporter 的安装或卸载排进任务队列，action 是安装脚本的子命令
+// queueExporter 排队执行 Exporter 脚本的 action 子命令
 func (s *App) queueExporter(w http.ResponseWriter, r *http.Request, action string) {
 	req, err := service.Bind[ExporterSlug](r)
 	if err != nil {
@@ -296,16 +269,16 @@ func (s *App) queueExporter(w http.ResponseWriter, r *http.Request, action strin
 		return
 	}
 
-	name, msg, level := s.t.Get("Install Prometheus exporter %s", req.Slug), s.t.Get("prometheus exporter installed"), slog.LevelInfo
+	name, msg, level := s.t.Get("Install Prometheus exporter %s", req.Slug), s.t.Get("prometheus exporter install queued"), slog.LevelInfo
 	if action == "uninstall" {
-		name, msg, level = s.t.Get("Uninstall Prometheus exporter %s", req.Slug), s.t.Get("prometheus exporter uninstalled"), slog.LevelWarn
+		name, msg, level = s.t.Get("Uninstall Prometheus exporter %s", req.Slug), s.t.Get("prometheus exporter uninstall queued"), slog.LevelWarn
 	}
 
 	task := new(biz.Task)
 	task.Key = "prometheus:exporter:" + req.Slug
 	task.Name = name
 	task.Status = biz.TaskStatusWaiting
-	task.Shell = fmt.Sprintf(`curl -sSLm 10 --retry 3 'https://%s/prometheus/exporters/exporter.sh' | bash -s -- '%s' '%s'`, s.conf.App.DownloadEndpoint, action, url.PathEscape(req.Slug))
+	task.Shell = shell.RemoteScript("https://"+s.conf.App.DownloadEndpoint+"/prometheus/exporters/exporter.sh", action, req.Slug)
 	if err = s.taskRepo.Push(task); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
@@ -316,7 +289,7 @@ func (s *App) queueExporter(w http.ResponseWriter, r *http.Request, action strin
 	service.Success(w, nil)
 }
 
-// controlExporter 对单个 Exporter 的服务执行 systemctl 变更
+// controlExporter 对 Exporter 执行 systemctl 操作
 func (s *App) controlExporter(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -346,7 +319,6 @@ func (s *App) checkExporter(slug string) bool {
 	})
 }
 
-// getExporters 返回所有 exporter 定义
 func (s *App) getExporters() []Exporter {
 	return []Exporter{
 		{Name: "Node Exporter", Slug: "node_exporter", Description: s.t.Get("Hardware and OS metrics")},
@@ -361,7 +333,7 @@ func (s *App) getExporters() []Exporter {
 	}
 }
 
-// getExporterConfigPath 获取 exporter 配置文件路径
+// getExporterConfigPath 返回配置文件路径，无则为空
 func (s *App) getExporterConfigPath(slug string) string {
 	base := fmt.Sprintf("%s/server/prometheus/exporters/%s", app.Root, slug)
 	switch slug {

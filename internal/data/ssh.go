@@ -23,13 +23,6 @@ import (
 	pkgssh "github.com/acepanel/panel/v3/pkg/ssh"
 )
 
-// sftpConn 缓存的 SFTP 连接
-type sftpConn struct {
-	ssh      *cryptossh.Client
-	sftp     *sftp.Client
-	lastUsed time.Time
-}
-
 type sshRepo struct {
 	t     *gotext.Locale
 	db    *gorm.DB
@@ -118,6 +111,7 @@ func (r *sshRepo) Update(req *request.SSHUpdate) error {
 	if err = r.db.Model(ssh).Where("id = ?", req.ID).Select("*").Omit("CreatedAt").Updates(ssh).Error; err != nil {
 		return err
 	}
+	r.dropConn(req.ID)
 
 	return nil
 }
@@ -126,6 +120,7 @@ func (r *sshRepo) Delete(id uint) error {
 	if err := r.db.Delete(&biz.SSH{}, id).Error; err != nil {
 		return err
 	}
+	r.dropConn(id)
 
 	return nil
 }
@@ -165,7 +160,7 @@ func (r *sshRepo) ListFiles(hostID uint, path string) ([]*biz.SSHFileInfo, error
 			IsLink:  info.Mode()&os.ModeSymlink != 0,
 		})
 	}
-	// 目录在前,名称升序
+	// 目录在前，按名称升序
 	slices.SortFunc(files, func(a, b *biz.SSHFileInfo) int {
 		if a.IsDir != b.IsDir {
 			if a.IsDir {
@@ -199,7 +194,7 @@ func (r *sshRepo) TransferFile(
 	dstPath string,
 	progress func(transferred, total int64),
 ) error {
-	// 传输不复用缓存连接,独立建连以支持长时间占用与随时取消
+	// 传输独立建连，不复用缓存连接
 	var srcSftp, dstSftp *sftp.Client
 	if srcID != 0 {
 		sshClient, sftpClient, err := r.dial(srcID)
@@ -218,7 +213,6 @@ func (r *sshRepo) TransferFile(
 		dstSftp = sftpClient
 	}
 
-	// 源信息
 	var stat os.FileInfo
 	var err error
 	if srcSftp == nil {
@@ -233,7 +227,7 @@ func (r *sshRepo) TransferFile(
 		return r.transferOne(ctx, srcSftp, dstSftp, srcPath, dstPath, stat.Mode().Perm(), stat.Size(), 0, stat.Size(), progress)
 	}
 
-	// 目录:遍历源树收集目录与常规文件清单,符号链接等特殊文件跳过
+	// 只传输目录和常规文件，跳过符号链接等特殊文件
 	type transferEntry struct {
 		rel  string
 		size int64
@@ -286,7 +280,6 @@ func (r *sshRepo) TransferFile(
 		return err
 	}
 
-	// 目标端重建目录树
 	mkdir := func(p string) error {
 		if dstSftp == nil {
 			return os.MkdirAll(p, 0755)
@@ -302,7 +295,6 @@ func (r *sshRepo) TransferFile(
 		}
 	}
 
-	// 逐文件传输,进度按全树累计字节汇报
 	var done int64
 	for _, f := range files {
 		if err = ctx.Err(); err != nil {
@@ -318,27 +310,24 @@ func (r *sshRepo) TransferFile(
 	return nil
 }
 
-// getSftp 获取缓存的 SFTP 连接,失效时重建,顺带清理闲置连接
+// getSftp 获取或重建缓存连接并清理闲置连接
 func (r *sshRepo) getSftp(hostID uint) (*sftp.Client, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	for id, conn := range r.conns {
 		if id != hostID && time.Since(conn.lastUsed) > 10*time.Minute {
-			_ = conn.sftp.Close()
-			_ = conn.ssh.Close()
-			delete(r.conns, id)
+			r.closeConn(id)
 		}
 	}
 
 	if conn, ok := r.conns[hostID]; ok {
-		if _, err := conn.sftp.Getwd(); err == nil {
+		if conn.alive() {
 			conn.lastUsed = time.Now()
 			return conn.sftp, nil
 		}
-		_ = conn.sftp.Close()
-		_ = conn.ssh.Close()
-		delete(r.conns, hostID)
+		// 探活超时后断开连接才能让 Getwd 返回
+		r.closeConn(hostID)
 	}
 
 	sshClient, sftpClient, err := r.dial(hostID)
@@ -348,6 +337,23 @@ func (r *sshRepo) getSftp(hostID uint) (*sftp.Client, error) {
 	r.conns[hostID] = &sftpConn{ssh: sshClient, sftp: sftpClient, lastUsed: time.Now()}
 
 	return sftpClient, nil
+}
+
+// dropConn 关闭主机的缓存连接
+func (r *sshRepo) dropConn(hostID uint) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closeConn(hostID)
+}
+
+// closeConn 关闭缓存连接，调用方须持有 r.mu
+func (r *sshRepo) closeConn(hostID uint) {
+	if conn, ok := r.conns[hostID]; ok {
+		// 先关 SSH，避免 sftp.Close 阻塞
+		_ = conn.ssh.Close()
+		_ = conn.sftp.Close()
+		delete(r.conns, hostID)
+	}
 }
 
 // dial 与主机建立 SSH 和 SFTP 连接
@@ -369,7 +375,7 @@ func (r *sshRepo) dial(hostID uint) (*cryptossh.Client, *sftp.Client, error) {
 	return sshClient, sftpClient, nil
 }
 
-// transferOne 传输单个文件,base 与 grandTotal 用于目录传输的累计进度
+// transferOne 传输单个文件，按整体累计上报进度
 func (r *sshRepo) transferOne(
 	ctx context.Context,
 	srcSftp, dstSftp *sftp.Client,
@@ -404,7 +410,7 @@ func (r *sshRepo) transferOne(
 		progress(base+transferred, grandTotal)
 	}
 
-	// 探针包在本机一侧,保留 sftp 一侧 WriteTo/ReadFrom 的并发传输优化
+	// 探针包装本机一侧，保留 sftp 的并发读写优化
 	if srcSftp != nil {
 		probe := &transferProbe{ctx: ctx, w: writer, total: size, progress: report}
 		_, err = io.Copy(probe, reader)
@@ -426,7 +432,29 @@ func (r *sshRepo) transferOne(
 	return nil
 }
 
-// transferProbe 在读写路径上统计进度并响应取消
+// sftpConn 缓存的 SFTP 连接
+type sftpConn struct {
+	ssh      *cryptossh.Client
+	sftp     *sftp.Client
+	lastUsed time.Time
+}
+
+// alive 限时探活，失联时 Getwd 会长时间阻塞
+func (c *sftpConn) alive() bool {
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.sftp.Getwd()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err == nil
+	case <-time.After(5 * time.Second):
+		return false
+	}
+}
+
+// transferProbe 统计传输进度并响应取消
 type transferProbe struct {
 	ctx         context.Context
 	r           io.Reader

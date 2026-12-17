@@ -7,7 +7,6 @@ app:
   api_endpoint: raw.githubusercontent.com/Hong98/acepanel-store/main/api
   download_endpoint: raw.githubusercontent.com/Hong98/acepanel-store/main/dl
 http:
-  debug: false
   port: 8888
   entrance: /
   entrance_error: "418"

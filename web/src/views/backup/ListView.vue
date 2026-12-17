@@ -2,16 +2,14 @@
 import { NButton, NDataTable, NEllipsis, NFlex, NTag } from 'naive-ui'
 import { useGettext } from 'vue3-gettext'
 
-import app from '@/api/panel/app'
 import backup from '@/api/panel/backup'
-import storage from '@/api/panel/backup-storage'
-import database from '@/api/panel/database'
-import website from '@/api/panel/website'
 import AppButton from '@/components/system/AppButton.vue'
+import { useBulkDelete } from '@/components/system/composables/useBulkDelete'
 import { useBus } from '@/components/system/composables/useBus'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
-import { formatDateTime, WEBSERVER_SLUGS } from '@/utils'
+import { formatDateTime } from '@/utils'
+import { useBackupTargets } from '@/views/backup/composables/useBackupSources'
 import UploadModal from '@/views/backup/UploadModal.vue'
 
 const { $gettext } = useGettext()
@@ -26,8 +24,6 @@ const createModel = ref<{ target: string | null; storage: number }>({
   storage: 0,
 })
 
-const storages = ref<any[]>([])
-
 const restoreModal = ref(false)
 const restoreModel = ref<{ file: string; target: string | null }>({
   file: '',
@@ -35,9 +31,7 @@ const restoreModel = ref<{ file: string; target: string | null }>({
 })
 const restorePoints = ref<any[]>([])
 
-const websites = ref<any>([])
-const databases = ref<any[]>([])
-const databasesLoading = ref(false)
+const { websites, storages, databases, databasesLoading, loadDatabases } = useBackupTargets()
 
 const selectedRowKeys = ref<any>([])
 
@@ -56,7 +50,7 @@ const columns: any = [
             h(NTag, { size: 'small', round: true, bordered: false }, () => row.children.length),
           ]
         : row.name
-      // naive-ui 列自带的省略没扣掉展开按钮（24px）和子行缩进（16px），长名称会被挤到下一行
+      // 列自带省略未扣除展开按钮 24px 和子行缩进 16px
       return h(
         NEllipsis,
         { style: { maxWidth: `calc(100% - ${row.child ? 40 : 24}px)` } },
@@ -113,7 +107,7 @@ const columns: any = [
           },
           { default: () => $gettext('Restore') },
         ),
-        // 分组行不放删除，免得想删最新一份却删了整组
+        // 分组行不提供删除，避免误删整组
         row.children
           ? null
           : h(
@@ -135,7 +129,7 @@ const columns: any = [
   },
 ]
 
-// 分组行 key 加 / 后缀与文件名区分，文件名里不会有 /
+// 分组行 key 加 / 后缀以区分文件名
 const toRow = (group: any) => {
   const [latest] = group.items
   if (group.items.length === 1) return { key: latest.name, name: group.name, file: latest, group }
@@ -199,48 +193,29 @@ const handleDelete = async (file: string) => {
   window.$message.success($gettext('Deleted successfully'))
 }
 
-const bulkDelete = async () => {
-  // 勾选分组会级联勾选其下文件，去掉分组行自身即可
-  const files = selectedRowKeys.value.filter((key: string) => !key.endsWith('/'))
-  const promises = files.map((file: string) => backup.delete(type.value, file))
-  await Promise.all(promises)
-
-  selectedRowKeys.value = []
-  refresh()
-  window.$message.success($gettext('Deleted successfully'))
-}
-
-const loadDatabases = (dbType: string) => {
-  databases.value = []
-  databasesLoading.value = true
-  useRequest(database.list(1, 10000, dbType))
-    .onSuccess(({ data }: { data: any }) => {
-      for (const item of data.items) {
-        databases.value.push({
-          label: `${item.name} (${item.server_name || 'local'})`,
-          value: item.name,
-        })
-      }
-    })
-    .onComplete(() => {
-      databasesLoading.value = false
-    })
-}
+const bulkDelete = useBulkDelete(
+  selectedRowKeys,
+  (file: string) => backup.delete(type.value, file),
+  refresh,
+  {
+    // 勾选分组会级联勾选其下文件
+    keys: () => selectedRowKeys.value.filter((key: string) => !key.endsWith('/')),
+  },
+)
 
 watch(
   type,
   (newType) => {
-    // 切换类型时组件不重建，不清空会把上个类型选中的文件名拿去删
+    // 切换类型时组件不重建，须清空上个类型的勾选
     selectedRowKeys.value = []
     if (newType === 'website') {
       createModel.value.target = websites.value[0]?.value || ''
       restoreModel.value.target = websites.value[0]?.value || ''
     } else if (newType === 'redis' || newType === 'valkey') {
-      // Redis/Valkey 整实例备份，无库名，target 固定为实例类型
+      // Redis/Valkey 为整实例备份，无库名
       createModel.value.target = newType
       restoreModel.value.target = newType
     } else {
-      // mysql/postgresql/clickhouse 加载数据库列表供下拉选择
       createModel.value.target = null
       restoreModel.value.target = null
       loadDatabases(newType)
@@ -249,32 +224,14 @@ watch(
   { immediate: true },
 )
 
-onMounted(() => {
-  useRequest(app.isInstalled(WEBSERVER_SLUGS)).onSuccess(({ data }) => {
-    if (data) {
-      useRequest(website.list('all', 1, 10000)).onSuccess(({ data }: { data: any }) => {
-        for (const item of data.items) {
-          websites.value.push({
-            label: item.name,
-            value: item.name,
-          })
-        }
-        if (type.value === 'website') {
-          createModel.value.target = websites.value[0]?.value
-          restoreModel.value.target = websites.value[0]?.value
-        }
-      })
-    }
-  })
-  useRequest(storage.list(1, 10000)).onSuccess(({ data }: { data: any }) => {
-    for (const item of data.items) {
-      storages.value.push({
-        label: item.name,
-        value: item.id,
-      })
-    }
-    createModel.value.storage = storages.value[0]?.value || 0
-  })
+watch(websites, (items) => {
+  if (type.value === 'website') {
+    createModel.value.target = items[0]?.value || ''
+    restoreModel.value.target = items[0]?.value || ''
+  }
+})
+watch(storages, (items) => {
+  createModel.value.storage = items[0]?.value || 0
 })
 
 useBus('backup:refresh', refresh)

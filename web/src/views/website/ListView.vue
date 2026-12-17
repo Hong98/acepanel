@@ -16,17 +16,18 @@ import { useGettext } from 'vue3-gettext'
 import website from '@/api/panel/website'
 import TheIcon from '@/components/custom/TheIcon.vue'
 import AppButton from '@/components/system/AppButton.vue'
+import { useBulkDelete } from '@/components/system/composables/useBulkDelete'
 import { useBus } from '@/components/system/composables/useBus'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
 import ConfirmDialog from '@/components/system/ConfirmDialog.vue'
 import { useFileStore } from '@/stores'
 import { isNullOrUndef, wrapIPv6 } from '@/utils'
 
-const type = defineModel<string>('type', { type: String, required: true }) // 网站类型
-const createModal = defineModel<boolean>('createModal', { type: Boolean, required: true }) // 创建网站
-const bulkCreateModal = defineModel<boolean>('bulkCreateModal', { type: Boolean, required: true }) // 批量创建网站
-const editModal = defineModel<boolean>('editModal', { type: Boolean, required: true }) // 编辑网站
-const editId = defineModel<number>('editId', { type: Number, required: true }) // 编辑网站ID
+const type = defineModel<string>('type', { type: String, required: true })
+const createModal = defineModel<boolean>('createModal', { type: Boolean, required: true })
+const bulkCreateModal = defineModel<boolean>('bulkCreateModal', { type: Boolean, required: true })
+const editModal = defineModel<boolean>('editModal', { type: Boolean, required: true })
+const editId = defineModel<number>('editId', { type: Number, required: true })
 
 const fileStore = useFileStore()
 const { $gettext } = useGettext()
@@ -278,6 +279,10 @@ const columns: any = [
           {
             type: 'delete',
             countdown: 5,
+            // 删除选项整表共用，每次打开恢复默认
+            'onUpdate:show': (show: boolean) => {
+              if (show) deleteModel.value = { path: true, db: false }
+            },
             onConfirm: () => handleDelete(row.id),
           },
           {
@@ -311,7 +316,10 @@ const columns: any = [
                         checked: deleteModel.value.db,
                         onUpdateChecked: (v) => (deleteModel.value.db = v),
                       },
-                      { default: () => $gettext('Delete local database with the same name') },
+                      {
+                        default: () =>
+                          $gettext('Delete local database and user with the same name'),
+                      },
                     ),
                   ],
                 },
@@ -338,7 +346,6 @@ const { loading, data, page, pageSize, refresh, pagination } = usePagedTable(
   },
 )
 
-// 修改运行状态
 const switching = reactive(new Set<number>())
 
 const handleStatusChange = (row: any) => {
@@ -360,28 +367,16 @@ const handleStatusChange = (row: any) => {
 // 行内保存中的单元格，键为 `id:列名`
 const saving = reactive(new Set<string>())
 
-// 修改到期时间
 const handleExpireAt = async (row: any, timestamp: number | null) => {
   if (isNullOrUndef(row.id)) return
   const key = `${row.id}:expire_at`
   if (saving.has(key)) return
 
-  const expireAt = timestamp
-    ? new Date(timestamp)
-        .toLocaleString('sv-SE', {
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        })
-        .replace('T', ' ')
-    : ''
+  const expireAt = timestamp === null ? null : new Date(timestamp).toISOString()
   saving.add(key)
   try {
     await website.updateExpireAt(row.id, expireAt)
-    row.expire_at = timestamp ? new Date(timestamp).toISOString() : null
+    row.expire_at = expireAt
     window.$message.success($gettext('Modified successfully'))
   } finally {
     saving.delete(key)
@@ -408,18 +403,14 @@ const handleEdit = (row: any) => {
 const handleDelete = async (id: number) => {
   await website.delete(id, deleteModel.value.path, deleteModel.value.db)
   refresh()
-  deleteModel.value.path = true
   window.$message.success($gettext('Deleted successfully'))
 }
 
-const bulkDelete = async () => {
-  const promises = selectedRowKeys.value.map((id: any) => website.delete(id, true, false))
-  await Promise.all(promises)
-
-  selectedRowKeys.value = []
-  refresh()
-  window.$message.success($gettext('Deleted successfully'))
-}
+const bulkDelete = useBulkDelete(
+  selectedRowKeys,
+  (id: number) => website.delete(id, true, false),
+  refresh,
+)
 
 useBus('website:refresh', refresh)
 </script>

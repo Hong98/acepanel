@@ -1,15 +1,20 @@
 package db
 
 type User struct {
-	User   string   `json:"user"`   // 用户名，PG 里面对应 Role
-	Host   string   `json:"host"`   // 主机，PG 这个字段为空
-	Grants []string `json:"grants"` // 权限列表
+	Name string
+	Host string // 仅 MySQL
 }
 
 type Database struct {
-	Name      string `json:"name"`      // 数据库名
-	Owner     string `json:"owner"`     // 所有者，MySQL 这个字段为空
-	CharSet   string `json:"char_set"`  // 字符集，PG 里面对应 Encoding
-	Collation string `json:"collation"` // 校对集，PG 这个字段为空
-	Comment   string `json:"comment"`
+	Name    string
+	Owner   string // 仅 PostgreSQL
+	CharSet string // MySQL 的字符集、PostgreSQL 的编码
+	Comment string // 仅 PostgreSQL
+}
+
+type UserState struct {
+	Exists  bool
+	Granted []string // 与 Grant 同形的授权所在的库
+	Owned   []string // 仅 PostgreSQL
+	Others  []string // 其余授权的引擎原文
 }

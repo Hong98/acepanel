@@ -1,14 +1,22 @@
 package service
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/leonelquinteros/gotext"
 	"github.com/libtnb/assert/check"
+	"github.com/libtnb/validator"
 
+	"github.com/acepanel/panel/v3/internal/request"
+	"github.com/acepanel/panel/v3/internal/rule"
 	"github.com/acepanel/panel/v3/pkg/firewall"
 )
 
-// 端口落在规则范围内、协议有交集的转发才算这条规则的
 func TestFirewallForwardsInRange(t *testing.T) {
 	s := &FirewallService{}
 	forwards := []firewall.FireForwardInfo{
@@ -26,4 +34,24 @@ func TestFirewallForwardsInRange(t *testing.T) {
 	none := s.forwardsInRange(firewall.FireInfo{PortStart: 80, PortEnd: 443, Protocol: firewall.ProtocolTCP}, forwards)
 	check.Len(t, none, 0)
 	check.NotNil(t, none)
+}
+
+func TestFirewallIPRuleRequiresAddress(t *testing.T) {
+	prev := defaultValidator
+	SetValidator(validator.MustNew(validator.WithStrictRequired(), validator.WithRules(rule.Rules(gotext.NewLocale("", "en"))...)))
+	t.Cleanup(func() { SetValidator(prev) })
+
+	bind := func(address string) error {
+		body := `{"family":"ipv4","protocol":"tcp","address":"` + address + `","strategy":"drop","direction":"in"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/firewall/ip_rule", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, chi.NewRouteContext()))
+		_, err := Bind[request.FirewallIPRule](req)
+		return err
+	}
+
+	check.Error(t, bind(""))
+	check.Error(t, bind("example.com"))
+	check.NoError(t, bind("1.2.3.4"))
+	check.NoError(t, bind("172.16.0.0/16"))
 }

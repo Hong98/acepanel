@@ -8,7 +8,7 @@ import (
 	"github.com/acepanel/panel/v3/internal/biz"
 )
 
-// Module 装配数据访问层，对外导出 biz 中定义的仓储接口
+// Module 装配数据访问层
 var Module = wire.New().
 	Provide(NewAlertRepo).
 	Provide(NewAppRepo).
@@ -24,7 +24,6 @@ var Module = wire.New().
 	Provide(NewContainerNetworkRepo).
 	Provide(NewContainerVolumeRepo).
 	Provide(NewCronRepo).
-	Provide(NewDatabaseRepo).
 	Provide(NewDatabaseRedisRepo).
 	Provide(NewDatabaseElasticsearchRepo).
 	Provide(NewDatabaseServerRepo).
@@ -69,7 +68,6 @@ var Module = wire.New().
 	Export[biz.ContainerNetworkRepo]().
 	Export[biz.ContainerVolumeRepo]().
 	Export[biz.CronRepo]().
-	Export[biz.DatabaseRepo]().
 	Export[biz.DatabaseRedisRepo]().
 	Export[biz.DatabaseElasticsearchRepo]().
 	Export[biz.DatabaseServerRepo]().

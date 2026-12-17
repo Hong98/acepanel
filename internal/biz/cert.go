@@ -24,23 +24,23 @@ import (
 
 type Cert struct {
 	ID          uint                  `gorm:"primaryKey" json:"id"`
-	AccountID   uint                  `gorm:"not null;default:0" json:"account_id"`                      // 关联的 ACME 账户 ID
-	DNSID       uint                  `gorm:"not null;default:0" json:"dns_id"`                          // 关联的 DNS ID
-	Type        string                `gorm:"not null;default:''" json:"type"`                           // 证书类型 (P384, 3072, 4096, upload)
-	Domains     []string              `gorm:"not null;default:'[]';serializer:json" json:"domains"`      // 域名
-	Alias       map[string]string     `gorm:"not null;default:'{}';serializer:json" json:"alias"`        // DNS 验证别名
-	AutoRenewal bool                  `gorm:"not null;default:false" json:"auto_renewal"`                // 自动续签
-	RenewalInfo mholtacme.RenewalInfo `gorm:"not null;default:'{}';serializer:json" json:"renewal_info"` // 续签信息
-	CertURL     string                `gorm:"not null;default:''" json:"cert_url"`                       // 证书 URL (续签时使用)
-	Cert        string                `gorm:"not null;default:''" json:"cert"`                           // 证书内容
-	Key         string                `gorm:"not null;default:''" json:"key"`                            // 私钥内容
-	CertPath    string                `gorm:"not null;default:''" json:"cert_path"`                      // 证书文件路径 (从路径导入时使用)
-	KeyPath     string                `gorm:"not null;default:''" json:"key_path"`                       // 私钥文件路径 (从路径导入时使用)
-	Script      string                `gorm:"not null;default:''" json:"script"`                         // 部署脚本
+	AccountID   uint                  `gorm:"not null;default:0" json:"account_id"`
+	DNSID       uint                  `gorm:"not null;default:0" json:"dns_id"`
+	Type        string                `gorm:"not null;default:''" json:"type"` // P384、3072、4096、upload
+	Domains     []string              `gorm:"not null;default:'[]';serializer:json" json:"domains"`
+	Alias       map[string]string     `gorm:"not null;default:'{}';serializer:json" json:"alias"` // DNS 验证别名
+	AutoRenewal bool                  `gorm:"not null;default:false" json:"auto_renewal"`
+	RenewalInfo mholtacme.RenewalInfo `gorm:"not null;default:'{}';serializer:json" json:"renewal_info"`
+	CertURL     string                `gorm:"not null;default:''" json:"cert_url"` // 续签时使用
+	Cert        string                `gorm:"not null;default:''" json:"cert"`
+	Key         string                `gorm:"not null;default:''" json:"key"`
+	CertPath    string                `gorm:"not null;default:''" json:"cert_path"` // 从路径导入时使用
+	KeyPath     string                `gorm:"not null;default:''" json:"key_path"`  // 从路径导入时使用
+	Script      string                `gorm:"not null;default:''" json:"script"`    // 部署脚本
 	CreatedAt   time.Time             `json:"created_at"`
 	UpdatedAt   time.Time             `json:"updated_at"`
 
-	Websites []*Website   `gorm:"foreignKey:CertID" json:"websites"` // 部署的网站
+	Websites []*Website   `gorm:"foreignKey:CertID" json:"websites"`
 	Account  *CertAccount `gorm:"foreignKey:AccountID" json:"account"`
 	DNS      *CertDNS     `gorm:"foreignKey:DNSID" json:"dns"`
 }
@@ -67,6 +67,7 @@ type CertRepo interface {
 	ObtainPanel(ctx context.Context, account *CertAccount, names []string, webServer string) ([]byte, []byte, error)
 	LoadWebsites(websiteIDs []uint) ([]*Website, error)
 	BindWebsites(certID uint, websiteIDs []uint) error
+	RebindWebsite(websiteID, fromCertID, toCertID uint) error
 	HTTPConfs(cert *Cert, webServer string) (map[string]string, []string)
 	ReadCertFiles(certPath, keyPath string) (string, string, error)
 	WriteCertFiles(cert *Cert, certPath, keyPath string) error
@@ -108,7 +109,6 @@ func (uc *CertUsecase) Create(ctx context.Context, req *request.CertCreate) (*Ce
 		return nil, err
 	}
 
-	// 记录日志
 	uc.log.Info(uc.t.Get("cert created"), slog.String("type", OperationTypeCert), slog.Uint64("operator_id", OperatorID(ctx)), slog.Uint64("id", uint64(cert.ID)), slog.Any("domains", req.Domains), slog.String("cert_type", req.Type), slog.Bool("auto_renewal", req.AutoRenewal), slog.Any("website_ids", req.WebsiteIDs))
 
 	return cert, nil
@@ -121,7 +121,7 @@ func (uc *CertUsecase) Upload(ctx context.Context, req *request.CertUpload) (*Ce
 		Key:      req.Key,
 		CertPath: req.CertPath,
 		KeyPath:  req.KeyPath,
-		// 从路径导入就是为了跟随文件更新
+		// 从路径导入的证书自动跟随文件更新
 		AutoRenewal: req.CertPath != "",
 	}
 	info, err := uc.loadUploaded(cert)
@@ -132,7 +132,6 @@ func (uc *CertUsecase) Upload(ctx context.Context, req *request.CertUpload) (*Ce
 		return nil, err
 	}
 
-	// 记录日志
 	uc.log.Info(uc.t.Get("cert uploaded"), slog.String("type", OperationTypeCert), slog.Uint64("operator_id", OperatorID(ctx)), slog.Uint64("id", uint64(cert.ID)), slog.Any("domains", cert.Domains), slog.Time("not_after", info.NotAfter), slog.String("cert_path", cert.CertPath), slog.String("key_path", cert.KeyPath))
 
 	return cert, nil
@@ -140,31 +139,32 @@ func (uc *CertUsecase) Upload(ctx context.Context, req *request.CertUpload) (*Ce
 
 func (uc *CertUsecase) Update(ctx context.Context, req *request.CertUpdate) error {
 	if req.Type == "upload" {
+		cert := &Cert{Cert: req.Cert, Key: req.Key}
 		if req.CertPath != "" {
-			// 内容以文件为准，保存前同步一次，路径填错能当场报出来
-			cert, err := uc.repo.Get(req.ID)
-			if err != nil {
+			// 内容以文件为准，保存前先读取校验
+			var err error
+			if cert, err = uc.repo.Get(req.ID); err != nil {
 				return err
 			}
 			cert.CertPath, cert.KeyPath = req.CertPath, req.KeyPath
 			if err = uc.reload(ctx, cert, uc.progressReporter(nil)); err != nil {
 				return err
 			}
-			req.Cert, req.Key = cert.Cert, cert.Key
-		} else if req.AutoRenewal {
-			return errors.New(uc.t.Get("upload certificate cannot be set to auto renewal"))
+		} else {
+			if req.AutoRenewal {
+				return errors.New(uc.t.Get("upload certificate cannot be set to auto renewal"))
+			}
+			if _, err := uc.loadUploaded(cert); err != nil {
+				return err
+			}
 		}
-	}
-	info, err := pkgcert.ParseCert([]byte(req.Cert))
-	if err == nil && req.Type == "upload" {
-		req.Domains = pkgcert.SANs(info)
+		req.Cert, req.Key, req.Domains = cert.Cert, cert.Key, cert.Domains
 	}
 
-	if err = uc.repo.Update(req); err != nil {
+	if err := uc.repo.Update(req); err != nil {
 		return err
 	}
 
-	// 记录日志
 	uc.log.Info(uc.t.Get("cert updated"), slog.String("type", OperationTypeCert), slog.Uint64("operator_id", OperatorID(ctx)), slog.Uint64("id", uint64(req.ID)), slog.Any("domains", req.Domains), slog.String("cert_type", req.Type), slog.Bool("auto_renewal", req.AutoRenewal), slog.Any("website_ids", req.WebsiteIDs), slog.String("cert_path", req.CertPath), slog.String("key_path", req.KeyPath))
 
 	return nil
@@ -180,7 +180,6 @@ func (uc *CertUsecase) Delete(ctx context.Context, id uint) error {
 		return err
 	}
 
-	// 记录日志
 	uc.log.Warn(uc.t.Get("cert deleted"), slog.String("type", OperationTypeCert), slog.Uint64("operator_id", OperatorID(ctx)), slog.Uint64("id", uint64(id)), slog.Any("domains", cert.Domains), slog.String("cert_type", cert.Type))
 
 	return nil
@@ -235,7 +234,7 @@ func (uc *CertUsecase) RenewWithProgressCallback(
 		return nil, err
 	}
 
-	// 上传的证书没有 ACME 订单，续签就是重新读取文件
+	// 上传的证书续签即重新读取文件
 	if cert.Type == "upload" {
 		return nil, uc.reload(ctx, cert, report)
 	}
@@ -255,22 +254,14 @@ func (uc *CertUsecase) RenewWithProgressCallback(
 	}
 
 	report(uc.t.Get("renewing certificate, domains: %s", strings.Join(cert.Domains, ", ")))
-	ssl, err := uc.obtain(ctx, client, cert)
-	reissued := err != nil
-	if reissued {
-		// 续签失败，尝试重签，重签独立计时，避免续签耗时过长导致重签必定超时
-		report(uc.t.Get("renewal failed, attempting re-issuance"))
-		if ssl, err = uc.obtain(ctx, client, cert); err != nil {
-			return nil, err
-		}
-	}
-	if err = uc.store(ctx, cert, ssl, report); err != nil {
+	ssl, err := uc.issue(ctx, client, cert, report)
+	if err != nil {
 		return nil, err
 	}
 
-	uc.log.Info(uc.t.Get("cert renewed"), slog.String("type", OperationTypeCert), slog.Uint64("operator_id", OperatorID(ctx)), slog.Uint64("id", uint64(cert.ID)), slog.Any("domains", cert.Domains), slog.Bool("reissued", reissued), slog.Any("website_ids", cert.WebsiteIDs()))
+	uc.log.Info(uc.t.Get("cert renewed"), slog.String("type", OperationTypeCert), slog.Uint64("operator_id", OperatorID(ctx)), slog.Uint64("id", uint64(cert.ID)), slog.Any("domains", cert.Domains), slog.Any("website_ids", cert.WebsiteIDs()))
 
-	return &ssl, nil
+	return ssl, nil
 }
 
 func (uc *CertUsecase) RefreshRenewalInfo(ctx context.Context, id uint) (mholtacme.RenewalInfo, error) {
@@ -360,7 +351,7 @@ func (uc *CertUsecase) Deploy(ctx context.Context, id uint, websiteIDs []uint, e
 	return nil
 }
 
-// progressReporter 把可空的进度回调包成可以直接调用的函数
+// progressReporter 为 nil 回调返回空函数
 func (uc *CertUsecase) progressReporter(callback func(string)) func(string) {
 	if callback == nil {
 		return func(string) {}
@@ -368,7 +359,7 @@ func (uc *CertUsecase) progressReporter(callback func(string)) func(string) {
 	return callback
 }
 
-// loadUploaded 校验上传的证书并回填域名，从路径导入的先读入文件内容
+// loadUploaded 校验上传的证书并回填域名
 func (uc *CertUsecase) loadUploaded(cert *Cert) (x509.Certificate, error) {
 	if cert.CertPath != "" {
 		crt, key, err := uc.repo.ReadCertFiles(cert.CertPath, cert.KeyPath)
@@ -395,7 +386,7 @@ func (uc *CertUsecase) loadUploaded(cert *Cert) (x509.Certificate, error) {
 	return info, nil
 }
 
-// reload 重新读取从路径导入的证书，内容有变化才保存并分发
+// reload 重新读取路径导入的证书，有变化才分发
 func (uc *CertUsecase) reload(ctx context.Context, cert *Cert, report func(string)) error {
 	if cert.CertPath == "" {
 		return errors.New(uc.t.Get("this certificate was not imported from a path and cannot be renewed"))
@@ -420,15 +411,10 @@ func (uc *CertUsecase) reload(ctx context.Context, cert *Cert, report func(strin
 	return nil
 }
 
-// prepareChallenge 关联了 DNS 的证书走 DNS 验证，否则借关联网站走 HTTP 验证
+// prepareChallenge 配置 ACME 验证方式
 func (uc *CertUsecase) prepareChallenge(client *acme.Client, cert *Cert, report func(string)) error {
 	if cert.DNS != nil {
-		client.UseDns(cert.DNS.Type, cert.DNS.Data, acme.DnsOption{
-			Alias:            cert.Alias,
-			DnsServer:        cert.DNS.Data.DnsServer,
-			SkipVerify:       cert.DNS.Data.SkipVerify,
-			ProgressCallback: report,
-		})
+		client.UseDns(cert.DNS.Type, cert.DNS.Data, cert.Alias, report)
 		return nil
 	}
 
@@ -453,7 +439,7 @@ func (uc *CertUsecase) prepareChallenge(client *acme.Client, cert *Cert, report 
 	return nil
 }
 
-// issue 走一遍 ACME 签发并把新证书写回 cert，签发与续签共用
+// issue 执行 ACME 签发并保存新证书
 func (uc *CertUsecase) issue(
 	ctx context.Context,
 	client *acme.Client,
@@ -464,14 +450,20 @@ func (uc *CertUsecase) issue(
 	if err != nil {
 		return nil, err
 	}
-	if err = uc.store(ctx, cert, ssl, report); err != nil {
+
+	report(uc.t.Get("obtaining and saving certificate"))
+	cert.RenewalInfo = *ssl.RenewalInfo
+	cert.CertURL = ssl.URL
+	cert.Cert = string(ssl.ChainPEM)
+	cert.Key = string(ssl.PrivateKey)
+	if err = uc.afterIssue(ctx, cert, report); err != nil {
 		return nil, err
 	}
 
 	return &ssl, nil
 }
 
-// obtain 超时只覆盖 ACME 交互，后续的部署与用户脚本不该被签发耗时挤占额度
+// obtain 超时只覆盖 ACME 交互，不含部署与脚本
 func (uc *CertUsecase) obtain(ctx context.Context, client *acme.Client, cert *Cert) (acme.Certificate, error) {
 	obtainCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -479,17 +471,7 @@ func (uc *CertUsecase) obtain(ctx context.Context, client *acme.Client, cert *Ce
 	return client.ObtainCertificate(obtainCtx, cert.Domains, acme.KeyType(cert.Type))
 }
 
-func (uc *CertUsecase) store(ctx context.Context, cert *Cert, ssl acme.Certificate, report func(string)) error {
-	report(uc.t.Get("obtaining and saving certificate"))
-	cert.RenewalInfo = *ssl.RenewalInfo
-	cert.CertURL = ssl.URL
-	cert.Cert = string(ssl.ChainPEM)
-	cert.Key = string(ssl.PrivateKey)
-
-	return uc.afterIssue(ctx, cert, report)
-}
-
-// afterIssue 保存新证书并分发到各处
+// afterIssue 保存并分发新证书
 func (uc *CertUsecase) afterIssue(ctx context.Context, cert *Cert, report func(string)) error {
 	if err := uc.repo.Save(cert); err != nil {
 		return err
@@ -502,7 +484,7 @@ func (uc *CertUsecase) afterIssue(ctx context.Context, cert *Cert, report func(s
 		}
 	}
 
-	// 绑定网站与部署脚本是两种独立的分发方式，证书可能还要同步到面板之外的服务
+	// 部署脚本与网站部署相互独立
 	if err := uc.repo.RunScript(ctx, cert); err != nil {
 		return err
 	}
@@ -511,7 +493,7 @@ func (uc *CertUsecase) afterIssue(ctx context.Context, cert *Cert, report func(s
 	return nil
 }
 
-// deploy 不记日志，供签发、续签内部复用，避免一次签发产生两条操作日志
+// deploy 部署证书到网站，不记操作日志
 func (uc *CertUsecase) deploy(
 	ctx context.Context,
 	id uint,
@@ -532,7 +514,7 @@ func (uc *CertUsecase) deploy(
 		return nil, nil, err
 	}
 
-	// 建立关联，使续签后能自动部署到这些网站
+	// 绑定后续签会自动部署到这些网站
 	if err = uc.repo.BindWebsites(cert.ID, websiteIDs); err != nil {
 		return nil, nil, err
 	}
@@ -552,7 +534,6 @@ func (uc *CertUsecase) deploy(
 			return nil, nil, err
 		}
 
-		// 开启 HTTPS
 		if enableHTTPS && !website.SSL {
 			if webServerErr != nil {
 				return nil, nil, webServerErr
@@ -563,7 +544,7 @@ func (uc *CertUsecase) deploy(
 		}
 	}
 
-	// 证书与 vhost 已落盘且不再回滚，reload 断开取消链，否则磁盘配置与运行中的配置会不一致
+	// 配置已落盘，reload 不随请求取消
 	if err = uc.repo.ReloadWebserver(context.WithoutCancel(ctx), webServer); err != nil {
 		return nil, nil, err
 	}

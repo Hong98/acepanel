@@ -3,7 +3,6 @@
 type BusEvents = {
   'backup:refresh': undefined
   'cert:refresh-account': undefined
-  'cert:refresh-async': undefined
   'cert:refresh-cert': undefined
   'cert:refresh-dns': undefined
   'database:refresh': undefined
@@ -16,7 +15,6 @@ type BusEvents = {
   'firewall:refresh': undefined
   'project:refresh': undefined
   'ssh:refresh': undefined
-  'task:refresh-cron': undefined
   'user:refresh': undefined
   'website:refresh': undefined
 }

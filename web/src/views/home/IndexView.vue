@@ -98,7 +98,7 @@ const { data: countInfo } = useRequest(home.countInfo, {
     container: -1,
   },
 })
-// 点数字直接去对应页面；容器引擎没装时后端给 -1，不显示这一项
+// 容器引擎未安装时后端返回 -1
 const countItems = computed(() =>
   [
     { label: $gettext('Container'), value: countInfo.value.container, route: 'container-index' },
@@ -109,8 +109,8 @@ const countItems = computed(() =>
   ].filter((item) => item.value >= 0),
 )
 
-const nets = ref<Array<string>>([]) // 选择的网卡
-const disks = ref<Array<string>>([]) // 选择的硬盘
+const nets = ref<Array<string>>([])
+const disks = ref<Array<string>>([])
 const chartType = ref('net')
 const unitType = ref('KB')
 const units = [
@@ -270,13 +270,11 @@ const fetchCurrent = () => {
     .onSuccess(({ data }) => {
       data.percent = formatPercent(data.percent)
       data.mem.usedPercent = formatPercent(data.mem.usedPercent)
-      // 计算 CPU 核心数
       if (cores.value == 0) {
         for (let i = 0; i < data.cpus.length; i++) {
           cores.value += data.cpus[i].cores
         }
       }
-      // 计算实时数据
       const time = current.time == 0 ? 3 : toTimestamp(data.time) - current.time
       let netTotalSentTemp = 0
       let netTotalRecvTemp = 0
@@ -290,7 +288,6 @@ const fetchCurrent = () => {
         total.netBytesRecv != 0 ? (netTotalRecvTemp - total.netBytesRecv) / time : 0
       total.netBytesSent = netTotalSentTemp
       total.netBytesRecv = netTotalRecvTemp
-      // 计算硬盘读写
       let diskTotalReadTemp = 0
       let diskTotalWriteTemp = 0
       let diskRWTimeTemp = 0
@@ -315,7 +312,6 @@ const fetchCurrent = () => {
       total.diskRWBytes = diskTotalReadTemp + diskTotalWriteTemp
       total.diskRWTime = diskRWTimeTemp
 
-      // 图表数据填充
       netBytesSent.value.push(calculateSize(current.netBytesSent))
       if (netBytesSent.value.length > 10) {
         netBytesSent.value.splice(0, 1)
@@ -345,7 +341,7 @@ const fetchCurrent = () => {
 }
 
 const handleRestartPanel = async () => {
-  clearInterval(homeInterval)
+  pausePolling()
   window.$message.loading($gettext('Panel restarting...'))
   await home.restart()
   window.$message.success($gettext('Panel restarted successfully'))
@@ -363,7 +359,7 @@ const handleRestartServer = async () => {
     ),
   })
   if (!ok) return
-  clearInterval(homeInterval)
+  pausePolling()
   window.$message.loading($gettext('Server restarting...'))
   await home.restartServer()
 }
@@ -431,44 +427,33 @@ const clearCurrent = () => {
   timeDiskData.value = []
 }
 
-let homeInterval: any = null
-
-// 该接口在服务端有 100ms CPU 采样阻塞，后台标签页不应继续轮询
+// 接口有 100ms 采样阻塞，不可见时暂停轮询
 const homeVisibility = useDocumentVisibility()
+const {
+  isActive: polling,
+  pause: pausePolling,
+  resume: resumePolling,
+} = useIntervalFn(
+  () => {
+    if (homeVisibility.value === 'visible') fetchCurrent()
+  },
+  3000,
+  { immediateCallback: true },
+)
+onActivated(resumePolling)
+onDeactivated(pausePolling)
 
 watch(homeVisibility, (state) => {
-  if (state === 'visible') {
+  if (state === 'visible' && polling.value) {
     fetchCurrent()
   }
 })
-
-onMounted(() => {
-  fetchCurrent()
-  homeInterval = setInterval(() => {
-    if (homeVisibility.value === 'hidden') {
-      return
-    }
-    fetchCurrent()
-  }, 3000)
-})
-
-onUnmounted(() => {
-  clearInterval(homeInterval)
-})
-
-if (import.meta.hot) {
-  import.meta.hot.accept()
-  import.meta.hot.dispose(() => {
-    clearInterval(homeInterval)
-  })
-}
 </script>
 
 <template>
   <PageContainer :show-footer="true" bare>
     <div flex-1>
       <n-space vertical>
-        <!-- 是否正在用 HTTP 明文访问 -->
         <n-alert type="error" v-if="plainHTTP">
           <span class="text-error">
             {{
@@ -478,7 +463,6 @@ if (import.meta.hot) {
             }}
           </span>
         </n-alert>
-        <!-- 系统是否 EOL -->
         <n-alert type="info" v-if="systemInfo.os_eol">
           {{
             $gettext(
@@ -489,7 +473,6 @@ if (import.meta.hot) {
             )
           }}
         </n-alert>
-        <!-- 系统是否不受支持 -->
         <n-alert type="warning" v-if="!systemInfo.os_supported">
           {{
             $gettext(
@@ -618,7 +601,7 @@ if (import.meta.hot) {
                     {{ realtime.cpus[0]?.modelName }}
                   </n-descriptions-item>
                   <n-descriptions-item :label="$gettext('CPU Count')">
-                    {{ realtime.cpus.length }}
+                    {{ new Set(realtime.cpus.map((item) => item.physicalId)).size }}
                   </n-descriptions-item>
                   <n-descriptions-item :label="$gettext('Cores')">
                     {{ cores }}
@@ -628,7 +611,7 @@ if (import.meta.hot) {
                   </n-descriptions-item>
                   <n-descriptions-item
                     v-for="item in realtime.cpus"
-                    :key="item.modelName"
+                    :key="item.cpu"
                     :label="'CPU-' + item.cpu"
                   >
                     {{ formatPercent(realtime.percents[item.cpu]) }}% / {{ item.mhz }} MHz
@@ -700,8 +683,9 @@ if (import.meta.hot) {
                   <n-descriptions-item :label="$gettext('SWAP Size')">
                     {{ formatBytes(realtime.mem.swapTotal) }}
                   </n-descriptions-item>
+                  <!-- 不用 sysinfo，其 swap 在 LXC 中是宿主机值 -->
                   <n-descriptions-item :label="$gettext('SWAP Used')">
-                    {{ formatBytes(realtime.mem.swapCached) }}
+                    {{ formatBytes(realtime.mem.swapTotal - realtime.mem.swapFree) }}
                   </n-descriptions-item>
                 </n-descriptions>
                 <n-divider style="margin: 8px 0" />
@@ -795,21 +779,19 @@ if (import.meta.hot) {
                             <div class="drag-handle" cursor-grab>
                               <the-icon icon="mdi:drag" :size="20" />
                             </div>
-                            <n-flex>
-                              <n-thing>
-                                <template #avatar>
-                                  <div class="mt-2">
-                                    <the-icon-local type="app" :size="30" :icon="item.slug" />
-                                  </div>
-                                </template>
-                                <template #header>
-                                  {{ item.name }}
-                                </template>
-                                <template #description>
-                                  {{ item.version }}
-                                </template>
-                              </n-thing>
-                            </n-flex>
+                            <n-thing pr-3>
+                              <template #avatar>
+                                <div class="mt-2">
+                                  <the-icon-local type="app" :size="30" :icon="item.slug" />
+                                </div>
+                              </template>
+                              <template #header>
+                                <n-ellipsis>{{ item.name }}</n-ellipsis>
+                              </template>
+                              <template #description>
+                                {{ item.version }}
+                              </template>
+                            </n-thing>
                           </n-card>
                         </div>
                       </template>
@@ -960,7 +942,7 @@ if (import.meta.hot) {
 </template>
 
 <style scoped>
-/* 标题与右侧按钮一行放不下时让按钮换到下一行，否则标题会被挤得逐字折行 */
+/* 放不下时按钮换行，避免标题逐字折行 */
 .home-header :deep(.n-page-header) {
   flex-wrap: wrap;
   gap: 8px;
@@ -968,31 +950,19 @@ if (import.meta.hot) {
 
 .app-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: 12px;
   padding: 10px;
 }
 
-@media (max-width: 1200px) {
-  .app-grid {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
-
-@media (max-width: 900px) {
-  .app-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (max-width: 600px) {
-  .app-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
 .app-card {
+  height: 100%;
   transition: box-shadow 0.3s ease;
+}
+
+.app-card :deep(.n-thing-main),
+.app-card :deep(.n-thing-header__title) {
+  min-width: 0;
 }
 
 .app-card:hover {

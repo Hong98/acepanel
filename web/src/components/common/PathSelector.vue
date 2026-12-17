@@ -7,7 +7,7 @@ import { useGettext } from 'vue3-gettext'
 import file from '@/api/panel/file'
 import TheIcon from '@/components/custom/TheIcon.vue'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
-import { checkName, checkPath, getExt, getIconByExt, joinPath } from '@/utils'
+import { checkName, dirname, getExt, getIconByExt, joinPath } from '@/utils'
 
 const { $gettext } = useGettext()
 const themeVars = useThemeVars()
@@ -19,19 +19,15 @@ const props = defineProps({
     required: true,
   },
 })
-// 选中与起始路径相同时 path 不变，调用方靠它区分选中和取消
+// 选中原路径时 path 不变，调用方据此区分选中与取消
 const emit = defineEmits<{ select: [path: string] }>()
 
 const currentPath = ref('/')
 
-// 目录大小计算状态
 const sizeLoading = ref<Map<string, boolean>>(new Map())
 const sizeCache = ref<Map<string, string>>(new Map())
 
 const title = computed(() => (props.dir ? $gettext('Select Directory') : $gettext('Select File')))
-const isInput = ref(false)
-const pathInput = ref<InputInst | null>(null)
-const input = ref('')
 const sort = ref<string>('')
 const selected = ref<any[]>([])
 const tableRef = ref<DataTableInst | null>(null)
@@ -141,7 +137,6 @@ const columns: DataTableColumns<RowData> = [
     key: 'size',
     minWidth: 100,
     render(row: any): any {
-      // 文件
       if (!row.dir) {
         return h(
           NTag,
@@ -149,7 +144,6 @@ const columns: DataTableColumns<RowData> = [
           { default: () => row.size },
         )
       }
-      // 目录
       const cachedSize = sizeCache.value.get(row.full)
       if (cachedSize) {
         return h(
@@ -199,50 +193,14 @@ const { loading, data, page, pageSize, reload, pagination } = usePagedTable(
   },
 )
 
-// 新建时在列表顶部插入输入行
 const rows = computed(() =>
   create.value
     ? [{ full: CREATE_KEY, name: '', dir: createModel.value.dir }, ...data.value]
     : data.value,
 )
 
-const handleInput = () => {
-  isInput.value = true
-  nextTick(() => {
-    pathInput.value?.focus()
-  })
-}
-
-// 输入框呈现完整绝对路径，复制出去可直接使用；失焦时容错补前导 / 并去掉尾部 /
-const handleBlur = () => {
-  const trimmed = input.value.trim().replace(/\/+$/, '')
-  const full = trimmed.startsWith('/') ? trimmed : '/' + trimmed
-  if (!checkPath(full.slice(1))) {
-    window.$message.error($gettext('Invalid path'))
-    return
-  }
-
-  isInput.value = false
-  currentPath.value = full
-}
-
 const handleUp = () => {
-  const count = splitPath(currentPath.value, '/').length
-  setPath(count - 2)
-}
-
-const splitPath = (str: string, delimiter: string) => {
-  if (str === delimiter || str === '') {
-    return []
-  }
-  return str.split(delimiter).slice(1)
-}
-
-const setPath = (index: number) => {
-  const newPath = splitPath(currentPath.value, '/')
-    .slice(0, index + 1)
-    .join('/')
-  currentPath.value = '/' + newPath
+  currentPath.value = dirname(currentPath.value)
 }
 
 const handleSorterChange = (sorter: {
@@ -273,7 +231,7 @@ const showCreate = (value: string) => {
   createModel.value.dir = value !== 'file'
   createModel.value.path = ''
   create.value = true
-  // 输入行在顶部，虚拟列表滚动过后需回到顶部才会渲染
+  // 虚拟列表需滚回顶部才会渲染输入行
   tableRef.value?.scrollTo({ top: 0 })
 }
 
@@ -306,16 +264,14 @@ const handleCreateKeydown = (e: KeyboardEvent) => {
   if (e.key === 'Enter') {
     handleCreate()
   } else if (e.key === 'Escape') {
-    // 阻止冒泡到弹窗，否则 Esc 会连选择器一起关掉
+    // 避免 Esc 冒泡关闭弹窗
     e.stopPropagation()
     create.value = false
   }
 }
 
-// 输入行渲染出来后自动聚焦
 watch(createInput, (el) => el?.focus())
 
-// 计算目录大小
 const calculateDirSize = (dirPath: string) => {
   sizeLoading.value.set(dirPath, true)
   useRequest(file.size(dirPath))
@@ -327,23 +283,15 @@ const calculateDirSize = (dirPath: string) => {
     })
 }
 
-// 打开选择器时，用外部path初始化内部currentPath
 watch(show, (val) => {
   if (val) {
     currentPath.value = path.value || '/'
   }
 })
 
-// 面包屑放不下时横向滑动，打开或切换目录后停在末尾显示当前目录
-const crumbRef = ref<HTMLElement | null>(null)
-watch([crumbRef, currentPath], ([el]) => el?.scrollTo({ left: el.scrollWidth }), {
-  flush: 'post',
-})
-
-// 打开时、打开期间路径变化时刷新列表；并成一个 watch，打开时路径同时变了也只请求一次
+// 合并成一个 watch，打开时路径同时变化也只请求一次
 watch([show, currentPath], ([visible, value]) => {
   if (!visible || !value) return
-  input.value = value
   selected.value = []
   create.value = false
   sizeCache.value.clear()
@@ -357,7 +305,6 @@ const handleSelect = (value: string) => {
   show.value = false
 }
 
-// 选择后更新外部path并关闭
 watch(selected, (val) => {
   if (val.length > 0) {
     handleSelect(val[0])
@@ -381,31 +328,7 @@ watch(selected, (val) => {
       <n-button @click="handleUp">
         <i-mdi-arrow-up class="text-lg" />
       </n-button>
-      <n-input-group class="flex-1 min-w-0">
-        <n-tag size="large" v-if="!isInput" class="path-tag flex-1 min-w-0" @click="handleInput">
-          <div ref="crumbRef" class="path-crumb">
-            <n-breadcrumb separator=">">
-              <n-breadcrumb-item @click.stop="setPath(-1)">
-                {{ $gettext('Root Directory') }}
-              </n-breadcrumb-item>
-              <n-breadcrumb-item
-                v-for="(item, index) in splitPath(currentPath, '/')"
-                :key="index"
-                @click.stop="setPath(index)"
-              >
-                {{ item }}
-              </n-breadcrumb-item>
-            </n-breadcrumb>
-          </div>
-        </n-tag>
-        <n-input
-          ref="pathInput"
-          v-model:value="input"
-          v-if="isInput"
-          @keyup.enter="handleBlur"
-          @blur="handleBlur"
-        />
-      </n-input-group>
+      <path-breadcrumb v-model:path="currentPath" class="flex-1 min-w-0" />
       <n-button @click="reload">
         <i-mdi-refresh class="text-lg" />
       </n-button>
@@ -438,19 +361,3 @@ watch(selected, (val) => {
     </template>
   </app-modal>
 </template>
-
-<style scoped lang="scss">
-.path-tag :deep(.n-tag__content) {
-  min-width: 0;
-}
-
-// 目录很深时横向滑动而不截断，写法同编辑器状态栏
-.path-crumb {
-  overflow-x: auto;
-  scrollbar-width: none;
-
-  &::-webkit-scrollbar {
-    display: none;
-  }
-}
-</style>

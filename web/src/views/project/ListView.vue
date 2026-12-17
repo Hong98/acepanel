@@ -5,6 +5,7 @@ import { useGettext } from 'vue3-gettext'
 import project from '@/api/panel/project'
 import systemctl from '@/api/panel/systemctl'
 import AppButton from '@/components/system/AppButton.vue'
+import { useBulkDelete } from '@/components/system/composables/useBulkDelete'
 import { useBus } from '@/components/system/composables/useBus'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
 import ConfirmDialog from '@/components/system/ConfirmDialog.vue'
@@ -20,7 +21,7 @@ const logModal = ref(false)
 const logService = ref('')
 const proxyModal = ref(false)
 const proxyProject = ref({ id: 0, name: '' })
-// 删除项目时是否一并删除绑定的网站，默认只解除绑定
+// 不删除时只解除网站绑定
 const deleteWebsites = ref(false)
 
 const fileStore = useFileStore()
@@ -39,7 +40,7 @@ const typeMap: Record<string, string> = {
   dotnet: '.NET',
 }
 
-// systemd ActiveState 映射，未列出的状态原样显示
+// 键为 systemd 的 ActiveState
 const statusMap: Record<
   string,
   { type: 'default' | 'success' | 'info' | 'warning' | 'error'; label: string }
@@ -141,7 +142,6 @@ const columns: any = [
         ),
       ]
 
-      // 仅为运行中的项目显示重启和重载按钮
       if (row.status === 'active') {
         buttons.push(
           h(
@@ -301,14 +301,7 @@ const handleDelete = async (id: number) => {
   window.$message.success($gettext('Deleted successfully'))
 }
 
-const bulkDelete = async () => {
-  const promises = selectedRowKeys.value.map((id: any) => project.delete(id))
-  await Promise.all(promises)
-
-  selectedRowKeys.value = []
-  refresh()
-  window.$message.success($gettext('Deleted successfully'))
-}
+const bulkDelete = useBulkDelete(selectedRowKeys, (id: number) => project.delete(id), refresh)
 
 useBus('project:refresh', refresh)
 </script>

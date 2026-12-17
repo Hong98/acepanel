@@ -16,7 +16,7 @@ import (
 	"github.com/acepanel/panel/v3/pkg/io"
 )
 
-// selectWebsiteBackup 逐层展开归档，从不同面板导出的目录结构中定位网站文件根目录。
+// selectWebsiteBackup 定位网站文件根目录
 func (r *backupRepo) selectWebsiteBackup(ctx context.Context, root string) (string, error) {
 	current, onePanel := root, false
 	for range 4 {
@@ -24,22 +24,23 @@ func (r *backupRepo) selectWebsiteBackup(ctx context.Context, root string) (stri
 		if err != nil {
 			return "", err
 		}
-		// 1Panel 的备份是「元数据 + 内层归档」，website.json 是它的标记
+		// website.json 是 1Panel 备份的标记
 		if lo.SomeBy(entries, func(entry os.DirEntry) bool { return entry.Name() == "website.json" }) {
 			onePanel = true
 		}
 
+		// 只按后缀识别，站点自带文件不按内容判断
 		archives := lo.Filter(entries, func(entry os.DirEntry, _ int) bool {
-			return !entry.IsDir() && r.databaseArchiveExt(filepath.Join(current, entry.Name())) != ""
+			return !entry.IsDir() && r.archiveExt(entry.Name()) != ""
 		})
-		// PHP 站点的包里还有一份运行环境归档，网站文件在 .web 那个里面
+		// 1Panel 的网站文件在 .web 归档中
 		if onePanel && len(archives) > 1 {
 			archives = lo.Filter(archives, func(entry os.DirEntry, _ int) bool {
 				return strings.Contains(entry.Name(), ".web.")
 			})
 		}
 
-		// 仅元数据旁或目录中只此一个文件时才当外层包装，否则可能是网站自带的压缩包
+		// 网站自带的压缩包不能当外层包装展开
 		wrapped := len(archives) == 1 && (onePanel || len(entries) == 1)
 		if wrapped {
 			stage, err := os.MkdirTemp(root, ".ace-nested-*")
@@ -59,7 +60,7 @@ func (r *backupRepo) selectWebsiteBackup(ctx context.Context, root string) (stri
 			continue
 		}
 
-		// 1Panel 站点目录下的 index 才是文件根，同级的 log、ssl 属于面板附属目录
+		// 1Panel 站点的文件根是 index 子目录
 		if index := filepath.Join(current, "index"); onePanel && io.IsDir(index) {
 			return index, nil
 		}
@@ -70,7 +71,7 @@ func (r *backupRepo) selectWebsiteBackup(ctx context.Context, root string) (stri
 	return current, nil
 }
 
-// prepareDatabaseBackup 自动展开常见压缩格式，并从不同软件生成的目录结构中定位数据库备份。
+// prepareDatabaseBackup 解出数据库备份
 func (r *backupRepo) prepareDatabaseBackup(ctx context.Context, backup, target string) (string, string, error) {
 	if r.databaseArchiveExt(backup) == "" {
 		return backup, "", nil
@@ -206,6 +207,16 @@ func (r *backupRepo) selectDatabaseBackup(root, target string) (string, error) {
 	return combined, nil
 }
 
+// archiveExt 按后缀返回归档扩展名
+func (r *backupRepo) archiveExt(path string) string {
+	ext := filepath.Ext(path)
+	switch strings.ToLower(ext) {
+	case ".tgz", ".tbz2", ".txz", ".tzst", ".zip", ".7z", ".tar", ".gz", ".bz2", ".xz", ".zst":
+		return ext
+	}
+	return ""
+}
+
 func (r *backupRepo) databaseArchiveExt(path string) string {
 	file, err := os.Open(path)
 	if err == nil {
@@ -220,7 +231,7 @@ func (r *backupRepo) databaseArchiveExt(path string) string {
 			return ".zip"
 		case len(header) >= 6 && string(header[:6]) == "7z\xbc\xaf'\x1c":
 			return ".7z"
-		case len(header) >= 7 && string(header[:7]) == "Rar!\x1a\x07":
+		case len(header) >= 6 && string(header[:6]) == "Rar!\x1a\x07":
 			return ".7z"
 		case len(header) >= 3 && string(header[:3]) == "BZh":
 			return ".bz2"
@@ -232,12 +243,7 @@ func (r *backupRepo) databaseArchiveExt(path string) string {
 			return ".tar"
 		}
 	}
-	for _, suffix := range []string{".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tgz", ".tbz2", ".txz", ".zip", ".7z", ".tar", ".gz", ".bz2", ".xz", ".zst"} {
-		if strings.HasSuffix(strings.ToLower(path), suffix) {
-			return filepath.Ext(path)
-		}
-	}
-	return ""
+	return r.archiveExt(path)
 }
 
 func (r *backupRepo) postgresArchive(path string) bool {

@@ -4,9 +4,10 @@ import { useGettext } from 'vue3-gettext'
 
 import database from '@/api/panel/database'
 import { generateRandomString } from '@/utils'
+import { databaseFeatures } from '@/utils/database'
 
 const props = defineProps<{
-  type?: string
+  servers: any[]
 }>()
 
 const { $gettext } = useGettext()
@@ -16,20 +17,21 @@ const defaultModel = () => ({
   username: '',
   password: '',
   host: 'localhost',
-  privileges: [],
+  privileges: [] as string[],
   remark: '',
 })
 const createModel = ref(defaultModel())
 
-const servers = ref<{ label: string; value: string; type: string }[]>([])
-const serversLoading = ref(false)
+const serverOptions = computed(() =>
+  props.servers
+    .filter((server) => databaseFeatures(server.type).access !== '')
+    .map((server) => ({ label: server.name, value: server.id })),
+)
 
-// 仅这些数据库类型支持用户管理
-const userSupportedTypes = ['mysql', 'postgresql', 'clickhouse']
-
-// 当前选中服务器的类型，用于决定是否显示 Host 字段（仅 MySQL 需要）
-const selectedServerType = computed(
-  () => servers.value.find((s) => s.value === createModel.value.server_id)?.type,
+const features = computed(() =>
+  databaseFeatures(
+    props.servers.find((server) => server.id === createModel.value.server_id)?.type ?? '',
+  ),
 )
 
 const hostTypeOptions = [
@@ -39,7 +41,6 @@ const hostTypeOptions = [
 ]
 const hostType = ref('localhost')
 
-// 监听 hostType 变化，同步到 createModel.host
 watch(hostType, (val) => {
   if (val !== 'specific') {
     createModel.value.host = val
@@ -49,37 +50,32 @@ watch(hostType, (val) => {
 })
 
 const handleCreate = async () => {
-  await database.userCreate(createModel.value)
+  // 引擎不支持的字段不提交，空输入框不算库
+  const { host, privileges } = createModel.value
+  try {
+    await database.userCreate({
+      ...createModel.value,
+      host: features.value.host ? host : '',
+      privileges:
+        features.value.access === 'grant'
+          ? privileges.map((name) => name.trim()).filter(Boolean)
+          : [],
+    })
+  } finally {
+    // 失败时账号可能已创建，仍需刷新列表
+    window.$bus.emit('database-user:refresh')
+  }
   show.value = false
   window.$message.success($gettext('Created successfully'))
-  window.$bus.emit('database-user:refresh')
 }
 
 watch(
   () => show.value,
   (value) => {
     if (value) {
-      // 弹窗复用同一实例，重新打开时重置表单，避免残留上次创建的用户信息
+      // 弹窗实例复用，须在打开时重置
       createModel.value = defaultModel()
       hostType.value = 'localhost'
-      serversLoading.value = true
-      useRequest(database.serverList(1, 10000, props.type))
-        .onSuccess(({ data }: { data: any }) => {
-          servers.value = []
-          for (const server of data.items) {
-            if (!userSupportedTypes.includes(server.type)) {
-              continue
-            }
-            servers.value.push({
-              label: server.name,
-              value: server.id,
-              type: server.type,
-            })
-          }
-        })
-        .onComplete(() => {
-          serversLoading.value = false
-        })
     }
   },
 )
@@ -88,10 +84,17 @@ watch(
 <template>
   <app-modal v-model:show="show" :title="$gettext('Create User')">
     <n-flex vertical>
-      <n-alert type="info">
-        {{
-          $gettext('If the privilege databases does not exist, it will be created automatically.')
-        }}
+      <n-alert v-if="features.access === 'grant' || features.hint" type="info">
+        <n-flex vertical :size="4">
+          <span v-if="features.access === 'grant'">
+            {{
+              $gettext(
+                'If the privilege databases does not exist, it will be created automatically.',
+              )
+            }}
+          </span>
+          <span v-if="features.hint">{{ features.hint() }}</span>
+        </n-flex>
       </n-alert>
       <n-form :model="createModel">
         <n-form-item path="server_id" :label="$gettext('Server')">
@@ -99,8 +102,7 @@ watch(
             v-model:value="createModel.server_id"
             @keydown.enter.prevent
             :placeholder="$gettext('Select server')"
-            :options="servers"
-            :loading="serversLoading"
+            :options="serverOptions"
           />
         </n-form-item>
         <n-form-item path="username" :label="$gettext('Username')">
@@ -125,11 +127,7 @@ watch(
             </n-button>
           </n-input-group>
         </n-form-item>
-        <n-form-item
-          v-if="selectedServerType === 'mysql'"
-          path="host-select"
-          :label="$gettext('Host')"
-        >
+        <n-form-item v-if="features.host" path="host-select" :label="$gettext('Host')">
           <n-select
             v-model:value="hostType"
             @keydown.enter.prevent
@@ -138,7 +136,7 @@ watch(
           />
         </n-form-item>
         <n-form-item
-          v-if="hostType === 'specific' && selectedServerType === 'mysql'"
+          v-if="hostType === 'specific' && features.host"
           path="host"
           :label="$gettext('Specific Host')"
         >
@@ -149,7 +147,11 @@ watch(
             :placeholder="$gettext('Enter supported host address')"
           />
         </n-form-item>
-        <n-form-item path="privileges" :label="$gettext('Privileges')">
+        <n-form-item
+          v-if="features.access === 'grant'"
+          path="privileges"
+          :label="$gettext('Privileges')"
+        >
           <ListInput
             v-model:value="createModel.privileges"
             :placeholder="$gettext('Enter database name')"

@@ -11,9 +11,9 @@ func TestGetDottedKey(t *testing.T) {
 
 	check.Equal(t, getTOML(conf, "bindPort"), "7000")
 	check.Equal(t, getTOML(conf, "auth.token"), "12345678")
-	// 注释掉的项视为未设置
 	check.Empty(t, getTOML(conf, "maxPortsPerClient"))
 	check.Empty(t, getTOML(conf, "absent"))
+	check.Equal(t, getTOML("path = 'C:\\data'\n", "path"), `C:\data`)
 }
 
 func TestGetSectionKey(t *testing.T) {
@@ -55,7 +55,6 @@ func TestSetAppendsWhenNoTable(t *testing.T) {
 func TestSetCommentsOutEmptyValue(t *testing.T) {
 	check.Equal(t, setTOML("bindPort = 7000", "bindPort", ""), "# bindPort = 7000")
 	check.Equal(t, setTOML("# bindPort = 7000", "bindPort", ""), "# bindPort = 7000")
-	// 键不存在时不应插入空值
 	check.Equal(t, setTOML("bindPort = 7000", "auth.token", ""), "bindPort = 7000")
 }
 
@@ -71,6 +70,5 @@ func TestSetDoesNotTouchProxyBlock(t *testing.T) {
 	conf := "serverAddr = \"1.1.1.1\"\n\n[[proxies]]\n# 手写的隧道\nname = \"ssh\"\nserverPort = 22\n"
 
 	check.Equal(t, setTOML(conf, "serverAddr", "2.2.2.2"), "serverAddr = \"2.2.2.2\"\n\n[[proxies]]\n# 手写的隧道\nname = \"ssh\"\nserverPort = 22\n")
-	// serverPort 只存在于 proxies 表内，不应被改写，而是插到首个表头前
 	check.Equal(t, setTOML(conf, "serverPort", 7000), "serverAddr = \"1.1.1.1\"\n\nserverPort = 7000\n[[proxies]]\n# 手写的隧道\nname = \"ssh\"\nserverPort = 22\n")
 }

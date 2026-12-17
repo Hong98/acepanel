@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/acepanel/panel/v3/internal/app"
 	"github.com/acepanel/panel/v3/internal/biz"
@@ -13,7 +16,8 @@ import (
 )
 
 type environmentRepo struct {
-	conf *config.Config
+	conf     *config.Config
+	versions sync.Map // 键为可执行文件路径
 }
 
 func NewEnvironmentRepo(conf *config.Config) biz.EnvironmentRepo {
@@ -31,38 +35,43 @@ func (r *environmentRepo) IsInstalled(typ, slug string) bool {
 }
 
 func (r *environmentRepo) InstalledVersion(ctx context.Context, typ, slug string) string {
-	if !r.IsInstalled(typ, slug) {
+	bin := r.binPath(typ, slug)
+	// tar 会还原 mtime，只能用 ctime 判断更新
+	var st unix.Stat_t
+	if unix.Stat(bin, &st) != nil {
 		return ""
 	}
+	if cached, ok := r.versions.Load(bin); ok {
+		if probed, ok := cached.(probedVersion); ok && probed.ctime == st.Ctim {
+			return probed.version
+		}
+	}
 
-	bin := r.binPath(typ, slug)
 	var version string
 	var err error
 
 	switch typ {
 	case "go":
-		// go version go1.21.0 linux/amd64 -> 1.21.0
+		// 取 go1.21.0 中的版本号
 		version, err = shell.Execf(ctx, "%s version | awk '{print $3}' | sed 's/go//'", bin)
 	case "java":
-		// OpenJDK Runtime Environment Corretto-21.0.9.11.1 (build 21.0.9+11-LTS) -> 21.0.9.11.1
+		// 取 Corretto-21.0.9.11.1 中的版本号
 		version, err = shell.Execf(ctx, `%s -version 2>&1 | sed -n 's/.*Corretto-\([0-9.]*\).*/\1/p' | head -n 1`, bin)
 	case "nodejs":
-		// v20.10.0 -> 20.10.0
 		version, err = shell.Execf(ctx, "%s -v | sed 's/v//'", bin)
 	case "php":
-		// PHP 8.3.0 (cli) -> 8.3.0
 		version, err = shell.Execf(ctx, "%s -d error_reporting=0 -r 'echo PHP_VERSION;'", bin)
 	case "python":
-		// Python 3.11.5 -> 3.11.5
 		version, err = shell.Execf(ctx, "%s --version | awk '{print $2}'", bin)
 	case "dotnet":
-		// 8.0.100
 		version, err = shell.Execf(ctx, "%s --version", bin)
 	}
 
-	if err != nil {
+	if err != nil || version == "" {
 		return ""
 	}
+
+	r.versions.Store(bin, probedVersion{ctime: st.Ctim, version: version})
 	return version
 }
 
@@ -88,10 +97,15 @@ func (r *environmentRepo) binPath(typ, slug string) string {
 }
 
 func (r *environmentRepo) ScriptCommand(typ, action, slug, version string) string {
-	shellUrl := fmt.Sprintf("https://%s/%s/%s.sh", r.conf.App.DownloadEndpoint, typ, action)
-	return fmt.Sprintf(`curl -sSLm 10 --retry 3 "%s" | bash -s -- "%s" "%s"`, shellUrl, slug, version)
+	return shell.RemoteScript(fmt.Sprintf("https://%s/%s/%s.sh", r.conf.App.DownloadEndpoint, typ, action), slug, version)
 }
 
 func (r *environmentRepo) ExecScript(ctx context.Context, cmd string) error {
 	return shell.ExecWithOutput(ctx, cmd)
+}
+
+// probedVersion 按 ctime 失效的版本缓存
+type probedVersion struct {
+	ctime   unix.Timespec
+	version string
 }

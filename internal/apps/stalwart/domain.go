@@ -16,7 +16,6 @@ import (
 
 var domainProps = []string{"name", "aliases", "createdAt", "catchAllAddress"}
 
-// DomainList 域名列表
 func (s *App) DomainList(w http.ResponseWriter, r *http.Request) {
 	c, err := s.adminClient()
 	if err != nil {
@@ -74,7 +73,7 @@ func (s *App) DomainCreate(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, nil)
 }
 
-// DomainDelete 删除域名，Stalwart 要求先清掉关联的账户与 DKIM 密钥
+// DomainDelete 删除域名，须先删除其账户与 DKIM 密钥
 func (s *App) DomainDelete(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[DomainID](r)
 	if err != nil {
@@ -172,7 +171,7 @@ func toDomain(d swDomain, defaultID string) Domain {
 		ID:        d.ID,
 		Name:      d.Name,
 		CreatedAt: d.CreatedAt,
-		CatchAll:  deref(d.CatchAllAddress),
+		CatchAll:  lo.FromPtr(d.CatchAllAddress),
 		Aliases:   aliases,
 		IsDefault: d.ID == defaultID,
 	}

@@ -22,9 +22,6 @@ var _ biz.AppRepo = &AppRepo{}
 //
 //		// make and configure a mocked biz.AppRepo
 //		mockedAppRepo := &AppRepo{
-//			CheckPanelVersionFunc: func() error {
-//				panic("mock out the CheckPanelVersion method")
-//			},
 //			DownloadCallbackFunc: func(slug string)  {
 //				panic("mock out the DownloadCallback method")
 //			},
@@ -40,13 +37,13 @@ var _ biz.AppRepo = &AppRepo{}
 //			InstalledFunc: func() ([]*biz.App, error) {
 //				panic("mock out the Installed method")
 //			},
-//			IsInstalledFunc: func(query string, cond ...any) (bool, error) {
+//			IsInstalledFunc: func(slugs ...string) (bool, error) {
 //				panic("mock out the IsInstalled method")
 //			},
 //			ListHomeShowFunc: func() ([]*biz.App, error) {
 //				panic("mock out the ListHomeShow method")
 //			},
-//			PreCheckFunc: func(item *api.App, catalog api.Apps) error {
+//			PreCheckFunc: func(item *api.App, catalog api.Apps, pending []string) error {
 //				panic("mock out the PreCheck method")
 //			},
 //			ResolveScriptFunc: func(item *api.App, matchChannel string, action string, execVersion string) (string, error) {
@@ -68,9 +65,6 @@ var _ biz.AppRepo = &AppRepo{}
 //
 //	}
 type AppRepo struct {
-	// CheckPanelVersionFunc mocks the CheckPanelVersion method.
-	CheckPanelVersionFunc func() error
-
 	// DownloadCallbackFunc mocks the DownloadCallback method.
 	DownloadCallbackFunc func(slug string)
 
@@ -87,13 +81,13 @@ type AppRepo struct {
 	InstalledFunc func() ([]*biz.App, error)
 
 	// IsInstalledFunc mocks the IsInstalled method.
-	IsInstalledFunc func(query string, cond ...any) (bool, error)
+	IsInstalledFunc func(slugs ...string) (bool, error)
 
 	// ListHomeShowFunc mocks the ListHomeShow method.
 	ListHomeShowFunc func() ([]*biz.App, error)
 
 	// PreCheckFunc mocks the PreCheck method.
-	PreCheckFunc func(item *api.App, catalog api.Apps) error
+	PreCheckFunc func(item *api.App, catalog api.Apps, pending []string) error
 
 	// ResolveScriptFunc mocks the ResolveScript method.
 	ResolveScriptFunc func(item *api.App, matchChannel string, action string, execVersion string) (string, error)
@@ -109,9 +103,6 @@ type AppRepo struct {
 
 	// calls tracks calls to the methods.
 	calls struct {
-		// CheckPanelVersion holds details about calls to the CheckPanelVersion method.
-		CheckPanelVersion []struct {
-		}
 		// DownloadCallback holds details about calls to the DownloadCallback method.
 		DownloadCallback []struct {
 			// Slug is the slug argument value.
@@ -139,10 +130,8 @@ type AppRepo struct {
 		}
 		// IsInstalled holds details about calls to the IsInstalled method.
 		IsInstalled []struct {
-			// Query is the query argument value.
-			Query string
-			// Cond is the cond argument value.
-			Cond []any
+			// Slugs is the slugs argument value.
+			Slugs []string
 		}
 		// ListHomeShow holds details about calls to the ListHomeShow method.
 		ListHomeShow []struct {
@@ -153,6 +142,8 @@ type AppRepo struct {
 			Item *api.App
 			// Catalog is the catalog argument value.
 			Catalog api.Apps
+			// Pending is the pending argument value.
+			Pending []string
 		}
 		// ResolveScript holds details about calls to the ResolveScript method.
 		ResolveScript []struct {
@@ -187,46 +178,18 @@ type AppRepo struct {
 			Show bool
 		}
 	}
-	lockCheckPanelVersion sync.RWMutex
-	lockDownloadCallback  sync.RWMutex
-	lockExecScript        sync.RWMutex
-	lockGetCustom         sync.RWMutex
-	lockGetInstalled      sync.RWMutex
-	lockInstalled         sync.RWMutex
-	lockIsInstalled       sync.RWMutex
-	lockListHomeShow      sync.RWMutex
-	lockPreCheck          sync.RWMutex
-	lockResolveScript     sync.RWMutex
-	lockSaveCustom        sync.RWMutex
-	lockUpdateOrder       sync.RWMutex
-	lockUpdateShow        sync.RWMutex
-}
-
-// CheckPanelVersion calls CheckPanelVersionFunc.
-func (mock *AppRepo) CheckPanelVersion() error {
-	if mock.CheckPanelVersionFunc == nil {
-		panic("AppRepo.CheckPanelVersionFunc: method is nil but AppRepo.CheckPanelVersion was just called")
-	}
-	callInfo := struct {
-	}{}
-	mock.lockCheckPanelVersion.Lock()
-	mock.calls.CheckPanelVersion = append(mock.calls.CheckPanelVersion, callInfo)
-	mock.lockCheckPanelVersion.Unlock()
-	return mock.CheckPanelVersionFunc()
-}
-
-// CheckPanelVersionCalls gets all the calls that were made to CheckPanelVersion.
-// Check the length with:
-//
-//	len(mockedAppRepo.CheckPanelVersionCalls())
-func (mock *AppRepo) CheckPanelVersionCalls() []struct {
-} {
-	var calls []struct {
-	}
-	mock.lockCheckPanelVersion.RLock()
-	calls = mock.calls.CheckPanelVersion
-	mock.lockCheckPanelVersion.RUnlock()
-	return calls
+	lockDownloadCallback sync.RWMutex
+	lockExecScript       sync.RWMutex
+	lockGetCustom        sync.RWMutex
+	lockGetInstalled     sync.RWMutex
+	lockInstalled        sync.RWMutex
+	lockIsInstalled      sync.RWMutex
+	lockListHomeShow     sync.RWMutex
+	lockPreCheck         sync.RWMutex
+	lockResolveScript    sync.RWMutex
+	lockSaveCustom       sync.RWMutex
+	lockUpdateOrder      sync.RWMutex
+	lockUpdateShow       sync.RWMutex
 }
 
 // DownloadCallback calls DownloadCallbackFunc.
@@ -389,21 +352,19 @@ func (mock *AppRepo) InstalledCalls() []struct {
 }
 
 // IsInstalled calls IsInstalledFunc.
-func (mock *AppRepo) IsInstalled(query string, cond ...any) (bool, error) {
+func (mock *AppRepo) IsInstalled(slugs ...string) (bool, error) {
 	if mock.IsInstalledFunc == nil {
 		panic("AppRepo.IsInstalledFunc: method is nil but AppRepo.IsInstalled was just called")
 	}
 	callInfo := struct {
-		Query string
-		Cond  []any
+		Slugs []string
 	}{
-		Query: query,
-		Cond:  cond,
+		Slugs: slugs,
 	}
 	mock.lockIsInstalled.Lock()
 	mock.calls.IsInstalled = append(mock.calls.IsInstalled, callInfo)
 	mock.lockIsInstalled.Unlock()
-	return mock.IsInstalledFunc(query, cond...)
+	return mock.IsInstalledFunc(slugs...)
 }
 
 // IsInstalledCalls gets all the calls that were made to IsInstalled.
@@ -411,12 +372,10 @@ func (mock *AppRepo) IsInstalled(query string, cond ...any) (bool, error) {
 //
 //	len(mockedAppRepo.IsInstalledCalls())
 func (mock *AppRepo) IsInstalledCalls() []struct {
-	Query string
-	Cond  []any
+	Slugs []string
 } {
 	var calls []struct {
-		Query string
-		Cond  []any
+		Slugs []string
 	}
 	mock.lockIsInstalled.RLock()
 	calls = mock.calls.IsInstalled
@@ -452,21 +411,23 @@ func (mock *AppRepo) ListHomeShowCalls() []struct {
 }
 
 // PreCheck calls PreCheckFunc.
-func (mock *AppRepo) PreCheck(item *api.App, catalog api.Apps) error {
+func (mock *AppRepo) PreCheck(item *api.App, catalog api.Apps, pending []string) error {
 	if mock.PreCheckFunc == nil {
 		panic("AppRepo.PreCheckFunc: method is nil but AppRepo.PreCheck was just called")
 	}
 	callInfo := struct {
 		Item    *api.App
 		Catalog api.Apps
+		Pending []string
 	}{
 		Item:    item,
 		Catalog: catalog,
+		Pending: pending,
 	}
 	mock.lockPreCheck.Lock()
 	mock.calls.PreCheck = append(mock.calls.PreCheck, callInfo)
 	mock.lockPreCheck.Unlock()
-	return mock.PreCheckFunc(item, catalog)
+	return mock.PreCheckFunc(item, catalog, pending)
 }
 
 // PreCheckCalls gets all the calls that were made to PreCheck.
@@ -476,10 +437,12 @@ func (mock *AppRepo) PreCheck(item *api.App, catalog api.Apps) error {
 func (mock *AppRepo) PreCheckCalls() []struct {
 	Item    *api.App
 	Catalog api.Apps
+	Pending []string
 } {
 	var calls []struct {
 		Item    *api.App
 		Catalog api.Apps
+		Pending []string
 	}
 	mock.lockPreCheck.RLock()
 	calls = mock.calls.PreCheck

@@ -13,7 +13,6 @@ const { $gettext } = useGettext()
 const formLayout = useFormLayout(160)
 const { isMobile } = useResponsive()
 
-// 手机上四个步骤标题排不下，只显示当前步骤的标题
 const stepTitles = [
   $gettext('Deploy Mode'),
   $gettext('Configuration'),
@@ -35,10 +34,8 @@ const doSubmit = ref(false)
 const currentStep = ref(1)
 const formRef = ref<FormInst | null>(null)
 
-// 部署模式: create 或 update
 const deployMode = ref<'create' | 'update'>('create')
 
-// 编排列表
 const composeList = ref<{ name: string; path: string }[]>([])
 const composeListLoading = ref(false)
 const composeDetailLoading = ref(false)
@@ -47,7 +44,6 @@ const selectedComposeData = ref<{ compose: string; envs: { key: string; value: s
   null,
 )
 
-// 启动终端
 const upModal = ref(false)
 const upCommand = ref('')
 
@@ -57,11 +53,9 @@ const deployModel = reactive({
   envs: {} as Record<string, any>,
 })
 
-// 最终编排内容
 const finalCompose = ref('')
 const finalEnvs = ref<{ key: string; value: string }[]>([])
 
-// 初始化环境变量默认值
 const initEnvDefaults = () => {
   if (!props.template?.environments) return
   const envs: Record<string, string> = {}
@@ -71,7 +65,6 @@ const initEnvDefaults = () => {
   deployModel.envs = envs
 }
 
-// 获取 select 选项
 const getSelectOptions = (env: TemplateEnvironment) => {
   if (!env.options) return []
   return Object.entries(env.options).map(([label, value]) => ({
@@ -80,7 +73,6 @@ const getSelectOptions = (env: TemplateEnvironment) => {
   }))
 }
 
-// 动态生成表单校验规则
 const formRules = computed<FormRules>(() => {
   const rules: FormRules = {}
   props.template?.environments?.forEach((env) => {
@@ -101,7 +93,6 @@ const formRules = computed<FormRules>(() => {
         },
       }
     } else if (isRequired) {
-      // 为必填字段添加校验规则
       rules[`envs.${env.name}`] = {
         required: true,
         trigger: ['input', 'blur'],
@@ -117,7 +108,6 @@ const formRules = computed<FormRules>(() => {
   return rules
 })
 
-// 加载编排列表
 const loadComposeList = () => {
   composeListLoading.value = true
   useRequest(containerApi.composeList(1, 1000))
@@ -129,7 +119,6 @@ const loadComposeList = () => {
     })
 }
 
-// 加载选中编排的详情并预填充环境变量
 const loadComposeDetailAndFillEnvs = (name: string) => {
   composeDetailLoading.value = true
   useRequest(containerApi.composeGet(name))
@@ -138,14 +127,11 @@ const loadComposeDetailAndFillEnvs = (name: string) => {
         compose: data.compose,
         envs: data.envs || [],
       }
-      // 用旧编排的环境变量预填充表单
       const oldEnvs = data.envs || []
       oldEnvs.forEach((env: { key: string; value: string }) => {
         if (env.key in deployModel.envs) {
-          // 根据模板中定义的类型进行转换
           const envDef = props.template?.environments?.find((e) => e.name === env.key)
           if (envDef && (envDef.type === 'number' || envDef.type === 'port')) {
-            // 数字类型需要转换为 number
             const numValue = Number(env.value)
             deployModel.envs[env.key] = isNaN(numValue) ? null : numValue
           } else {
@@ -159,14 +145,12 @@ const loadComposeDetailAndFillEnvs = (name: string) => {
     })
 }
 
-// 进入步骤3
 const goToStep3 = () => {
   finalCompose.value = props.template?.compose || ''
   finalEnvs.value = generateFinalEnvs()
   currentStep.value = 3
 }
 
-// 生成最终的环境变量列表
 const generateFinalEnvs = () => {
   return Object.entries(deployModel.envs).map(([key, value]) => ({
     key,
@@ -174,7 +158,6 @@ const generateFinalEnvs = () => {
   }))
 }
 
-// 步骤1：选择部署模式
 const handleModeSelect = (mode: 'create' | 'update') => {
   deployMode.value = mode
   if (mode === 'update') {
@@ -183,7 +166,6 @@ const handleModeSelect = (mode: 'create' | 'update') => {
   currentStep.value = 2
 }
 
-// 选择编排后加载详情并预填充环境变量
 const handleComposeSelect = (name: string) => {
   selectedCompose.value = name
   if (name) {
@@ -191,107 +173,74 @@ const handleComposeSelect = (name: string) => {
   }
 }
 
-// 步骤2：验证并进入下一步
 const handleStep2Next = async () => {
-  if (deployMode.value === 'create') {
-    // 验证编排名称
-    if (!deployModel.name.trim()) {
-      window.$message.warning($gettext('Please enter compose name'))
-      return
-    }
-
-    // 表单校验
-    try {
-      await formRef.value?.validate()
-    } catch {
-      return
-    }
-
-    goToStep3()
-  } else {
-    // 更新模式：验证是否选择了编排
-    if (!selectedCompose.value) {
-      window.$message.warning($gettext('Please select a compose'))
-      return
-    }
-
-    // 表单校验
-    try {
-      await formRef.value?.validate()
-    } catch {
-      return
-    }
-
-    goToStep3()
+  if (deployMode.value === 'create' && !deployModel.name.trim()) {
+    window.$message.warning($gettext('Please enter compose name'))
+    return
   }
+  if (deployMode.value === 'update' && !selectedCompose.value) {
+    window.$message.warning($gettext('Please select a compose'))
+    return
+  }
+
+  try {
+    await formRef.value?.validate()
+  } catch {
+    return
+  }
+
+  goToStep3()
 }
 
-// 步骤3：进入确认步骤
 const handleStep3Next = () => {
   currentStep.value = 4
 }
 
-// 提交部署
 const handleSubmit = async () => {
   if (!props.template) return
 
   doSubmit.value = true
 
-  if (deployMode.value === 'create') {
-    // 创建新编排
-    useRequest(
-      templateApi.create({
-        slug: props.template.slug,
-        name: deployModel.name,
-        compose: finalCompose.value,
-        envs: finalEnvs.value,
-      }),
-    )
-      .onSuccess(({ data }) => {
-        window.$message.success($gettext('Created successfully'))
-        if (deployModel.autoStart) {
-          upCommand.value = `docker compose -f ${data}/docker-compose.yml up -d`
-          upModal.value = true
-        } else {
-          show.value = false
-          emit('success')
-        }
-      })
-      .onComplete(() => {
-        doSubmit.value = false
-      })
-  } else {
-    // 更新已有编排
-    useRequest(
-      containerApi.composeUpdate(selectedCompose.value!, {
-        compose: finalCompose.value,
-        envs: finalEnvs.value,
-      }),
-    )
-      .onSuccess(() => {
-        window.$message.success($gettext('Update successful'))
-        const composePath = composeList.value.find((c) => c.name === selectedCompose.value)?.path
-        if (deployModel.autoStart && composePath) {
-          upCommand.value = `docker compose -f ${composePath}/docker-compose.yml up -d`
-          upModal.value = true
-        } else {
-          show.value = false
-          emit('success')
-        }
-      })
-      .onComplete(() => {
-        doSubmit.value = false
-      })
-  }
+  const creating = deployMode.value === 'create'
+  useRequest(
+    creating
+      ? templateApi.create({
+          slug: props.template.slug,
+          name: deployModel.name,
+          compose: finalCompose.value,
+          envs: finalEnvs.value,
+        })
+      : containerApi.composeUpdate(selectedCompose.value!, {
+          compose: finalCompose.value,
+          envs: finalEnvs.value,
+        }),
+  )
+    .onSuccess(({ data }) => {
+      window.$message.success(
+        creating ? $gettext('Created successfully') : $gettext('Update successful'),
+      )
+      // 创建接口返回编排目录
+      const composePath = creating
+        ? data
+        : composeList.value.find((c) => c.name === selectedCompose.value)?.path
+      if (deployModel.autoStart && composePath) {
+        upCommand.value = `docker compose -f ${composePath}/docker-compose.yml up -d`
+        upModal.value = true
+      } else {
+        show.value = false
+        emit('success')
+      }
+    })
+    .onComplete(() => {
+      doSubmit.value = false
+    })
 }
 
-// 启动完成
 const handleUpComplete = () => {
   show.value = false
   emit('success')
 }
 
-// 返回上一步
 const handlePrev = () => {
   if (currentStep.value > 1) {
     currentStep.value--
@@ -326,7 +275,6 @@ watch(
   },
 )
 
-// 编排选项
 const composeOptions = computed(() => {
   return composeList.value.map((item) => ({
     label: item.name,
@@ -343,7 +291,6 @@ const composeOptions = computed(() => {
     :mask-closable="!doSubmit"
     :closable="!doSubmit"
   >
-    <!-- 步骤指示器 -->
     <n-steps :current="currentStep" size="small" class="mb-6">
       <n-step
         v-for="(title, index) in stepTitles"
@@ -352,7 +299,6 @@ const composeOptions = computed(() => {
       />
     </n-steps>
 
-    <!-- 步骤1：选择部署模式 -->
     <div v-if="currentStep === 1">
       <n-flex justify="center" :size="24" style="padding: 40px 0">
         <n-card
@@ -399,12 +345,15 @@ const composeOptions = computed(() => {
       </n-flex>
     </div>
 
-    <!-- 步骤2：配置 -->
     <div v-else-if="currentStep === 2">
-      <!-- 创建模式 -->
-      <template v-if="deployMode === 'create'">
+      <n-spin :show="composeDetailLoading">
         <n-form ref="formRef" :model="deployModel" :rules="formRules" v-bind="formLayout">
-          <n-form-item path="name" :label="$gettext('Compose Name')" required>
+          <n-form-item
+            v-if="deployMode === 'create'"
+            path="name"
+            :label="$gettext('Compose Name')"
+            required
+          >
             <n-input
               v-model:value="deployModel.name"
               type="text"
@@ -412,71 +361,7 @@ const composeOptions = computed(() => {
               :placeholder="$gettext('Enter compose name')"
             />
           </n-form-item>
-
-          <n-divider title-placement="left">{{ $gettext('Deploy Options') }}</n-divider>
-
-          <n-grid cols="1 m:24" :x-gap="24" responsive="screen">
-            <n-form-item-gi :span="8" path="autoStart" :label="$gettext('Auto Start')">
-              <n-switch v-model:value="deployModel.autoStart" />
-            </n-form-item-gi>
-          </n-grid>
-
-          <!-- 环境变量 -->
-          <template v-if="template?.environments?.length">
-            <n-divider title-placement="left">{{ $gettext('Environment Variables') }}</n-divider>
-
-            <n-form-item
-              v-for="env in template.environments"
-              :key="env.name"
-              :path="`envs.${env.name}`"
-              :label="env.description"
-              :required="env.default == null"
-            >
-              <!-- Select 类型 -->
-              <n-select
-                v-if="env.type === 'select'"
-                v-model:value="deployModel.envs[env.name]"
-                :options="getSelectOptions(env)"
-                :placeholder="$gettext('Select value')"
-              />
-              <!-- Number/Port 类型 -->
-              <n-input-number
-                v-else-if="env.type === 'number' || env.type === 'port'"
-                v-model:value="deployModel.envs[env.name]"
-                :min="env.type === 'port' ? 1 : undefined"
-                :max="env.type === 'port' ? 65535 : undefined"
-                style="width: 100%"
-                :placeholder="env.default != null ? env.default : ''"
-              />
-              <!-- Password 类型 -->
-              <n-input
-                v-else-if="env.type === 'password'"
-                v-model:value="deployModel.envs[env.name]"
-                type="password"
-                show-password-on="click"
-                :placeholder="env.default != null ? env.default : ''"
-              />
-              <!-- URL 类型 -->
-              <n-input
-                v-else-if="env.type === 'url'"
-                v-model:value="deployModel.envs[env.name]"
-                :placeholder="env.default != null ? env.default : ''"
-              />
-              <!-- Text 类型 (默认) -->
-              <n-input
-                v-else
-                v-model:value="deployModel.envs[env.name]"
-                :placeholder="env.default != null ? env.default : ''"
-              />
-            </n-form-item>
-          </template>
-        </n-form>
-      </template>
-
-      <!-- 更新模式 -->
-      <n-spin v-else :show="composeDetailLoading">
-        <n-form ref="formRef" :model="deployModel" :rules="formRules" v-bind="formLayout">
-          <n-form-item :label="$gettext('Select Compose')" required>
+          <n-form-item v-else :label="$gettext('Select Compose')" required>
             <n-select
               :value="selectedCompose"
               :options="composeOptions"
@@ -495,7 +380,6 @@ const composeOptions = computed(() => {
             </n-form-item-gi>
           </n-grid>
 
-          <!-- 环境变量 -->
           <template v-if="template?.environments?.length">
             <n-divider title-placement="left">{{ $gettext('Environment Variables') }}</n-divider>
 
@@ -506,14 +390,12 @@ const composeOptions = computed(() => {
               :label="env.description"
               :required="env.default == null"
             >
-              <!-- Select 类型 -->
               <n-select
                 v-if="env.type === 'select'"
                 v-model:value="deployModel.envs[env.name]"
                 :options="getSelectOptions(env)"
                 :placeholder="$gettext('Select value')"
               />
-              <!-- Number/Port 类型 -->
               <n-input-number
                 v-else-if="env.type === 'number' || env.type === 'port'"
                 v-model:value="deployModel.envs[env.name]"
@@ -522,7 +404,6 @@ const composeOptions = computed(() => {
                 style="width: 100%"
                 :placeholder="env.default != null ? env.default : ''"
               />
-              <!-- Password 类型 -->
               <n-input
                 v-else-if="env.type === 'password'"
                 v-model:value="deployModel.envs[env.name]"
@@ -530,13 +411,6 @@ const composeOptions = computed(() => {
                 show-password-on="click"
                 :placeholder="env.default != null ? env.default : ''"
               />
-              <!-- URL 类型 -->
-              <n-input
-                v-else-if="env.type === 'url'"
-                v-model:value="deployModel.envs[env.name]"
-                :placeholder="env.default != null ? env.default : ''"
-              />
-              <!-- Text 类型 (默认) -->
               <n-input
                 v-else
                 v-model:value="deployModel.envs[env.name]"
@@ -548,15 +422,12 @@ const composeOptions = computed(() => {
       </n-spin>
     </div>
 
-    <!-- 步骤3：预览和编辑 -->
     <div v-else-if="currentStep === 3">
       <n-tabs type="line" animated>
         <n-tab-pane name="compose" :tab="$gettext('Compose File')">
-          <!-- 创建模式：普通编辑器 -->
           <template v-if="deployMode === 'create'">
             <common-editor v-model:value="finalCompose" lang="yaml" height="50vh" />
           </template>
-          <!-- 更新模式：差异编辑器 -->
           <template v-else>
             <n-alert type="info" class="mb-3">
               {{
@@ -586,7 +457,6 @@ const composeOptions = computed(() => {
       </n-tabs>
     </div>
 
-    <!-- 步骤4：确认 -->
     <div v-else-if="currentStep === 4">
       <n-descriptions :column="1" label-placement="left" bordered>
         <n-descriptions-item :label="$gettext('Deploy Mode')">

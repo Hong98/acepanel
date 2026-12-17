@@ -63,7 +63,7 @@ const columns: any = [
     render(row: any) {
       const time = formatDateTime(row.refreshed_at)
       if (!row.error) return time
-      // 更新失败时旧列表继续生效，原因放在提示里
+      // 更新失败时旧列表仍生效
       return h(NFlex, { size: 'small', align: 'center', wrap: false }, () => [
         time,
         h(NTooltip, null, {
@@ -152,7 +152,10 @@ const handleStatusChange = (row: any) => {
       row.status = !row.status
       window.$message.success($gettext('Modified successfully'))
     })
-    .onComplete(() => switching.delete(row.id))
+    .onComplete(() => {
+      switching.delete(row.id)
+      refresh()
+    })
 }
 
 const handleRefresh = async (row: any) => {
@@ -160,15 +163,18 @@ const handleRefresh = async (row: any) => {
     await firewall.refreshSubscription(row.id)
     window.$message.success($gettext('Updated successfully'))
   } finally {
-    // 失败原因记在订阅上，成功与否都要刷新列表
+    // 失败原因记录在订阅上，失败时也需刷新
     refresh()
   }
 }
 
 const handleDelete = async (row: any) => {
-  await firewall.deleteSubscription(row.id)
-  refresh()
-  window.$message.success($gettext('Deleted successfully'))
+  try {
+    await firewall.deleteSubscription(row.id)
+    window.$message.success($gettext('Deleted successfully'))
+  } finally {
+    refresh()
+  }
 }
 
 const handleCreate = () => {
@@ -204,5 +210,5 @@ const handleCreate = () => {
       :pagination="pagination"
     />
   </n-flex>
-  <subscription-modal v-model:show="modalShow" :subscription="editing" @saved="refresh" />
+  <subscription-modal v-model:show="modalShow" :subscription="editing" @refresh="refresh" />
 </template>

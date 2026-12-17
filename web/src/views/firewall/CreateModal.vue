@@ -2,6 +2,7 @@
 import { useGettext } from 'vue3-gettext'
 
 import firewall from '@/api/panel/firewall'
+import { familyOptions, protocolOptions, useFirewallOptions } from '@/views/firewall/shared'
 
 const { $gettext } = useGettext()
 const show = defineModel<boolean>('show', { type: Boolean, required: true })
@@ -9,57 +10,7 @@ const emit = defineEmits<{ created: [] }>()
 
 type PortMode = 'single' | 'range'
 
-const protocols = [
-  {
-    label: 'TCP',
-    value: 'tcp',
-  },
-  {
-    label: 'UDP',
-    value: 'udp',
-  },
-  {
-    label: 'TCP/UDP',
-    value: 'tcp/udp',
-  },
-]
-
-const families = [
-  {
-    label: 'IPv4',
-    value: 'ipv4',
-  },
-  {
-    label: 'IPv6',
-    value: 'ipv6',
-  },
-]
-
-const strategies = [
-  {
-    label: $gettext('Accept'),
-    value: 'accept',
-  },
-  {
-    label: $gettext('Drop'),
-    value: 'drop',
-  },
-  {
-    label: $gettext('Reject'),
-    value: 'reject',
-  },
-]
-
-const directions = [
-  {
-    label: $gettext('Inbound'),
-    value: 'in',
-  },
-  {
-    label: $gettext('Outbound'),
-    value: 'out',
-  },
-]
+const { strategyOptions, directionOptions } = useFirewallOptions()
 
 const newCreateModel = () => ({
   portMode: 'single' as PortMode,
@@ -74,7 +25,7 @@ const newCreateModel = () => ({
 
 const createModel = ref(newCreateModel())
 
-// 入站规则的地址是来源，出站规则的地址是目的地，标签跟随方向避免被当成目标地址
+// 入站规则的地址是来源，出站规则的是目的地
 const addressLabel = computed(() =>
   createModel.value.direction === 'in' ? $gettext('Source address') : $gettext('Target address'),
 )
@@ -101,7 +52,9 @@ watch(
 )
 
 const handleCreate = async () => {
-  const addresses = createModel.value.address.length ? createModel.value.address : ['']
+  // 空行忽略，全空才表示所有地址
+  const filled = createModel.value.address.map((item) => item.trim()).filter(Boolean)
+  const addresses = filled.length ? filled : ['']
   const promises = addresses.map(async (address) => {
     await firewall.createRule({
       family: createModel.value.family,
@@ -117,9 +70,10 @@ const handleCreate = async () => {
     })
     window.$message.success($gettext('%{ address } created successfully', { address }))
   })
-  await Promise.all(promises)
+  // 部分失败时仍需刷新已建成的规则
+  const results = await Promise.allSettled(promises)
   emit('created')
-  show.value = false
+  if (results.every((result) => result.status === 'fulfilled')) show.value = false
 }
 </script>
 
@@ -127,10 +81,10 @@ const handleCreate = async () => {
   <app-modal v-model:show="show" :title="$gettext('Create Rule')">
     <n-form :model="createModel">
       <n-form-item path="protocols" :label="$gettext('Transport Protocol')">
-        <n-select v-model:value="createModel.protocol" :options="protocols" />
+        <n-select v-model:value="createModel.protocol" :options="protocolOptions" />
       </n-form-item>
       <n-form-item path="family" :label="$gettext('Network Protocol')">
-        <n-select v-model:value="createModel.family" :options="families" />
+        <n-select v-model:value="createModel.family" :options="familyOptions" />
       </n-form-item>
       <n-form-item path="portMode" :label="$gettext('Port Type')">
         <n-radio-group v-model:value="createModel.portMode" size="small">
@@ -169,7 +123,7 @@ const handleCreate = async () => {
         </n-form-item-gi>
       </n-grid>
       <n-form-item path="direction" :label="$gettext('Direction')">
-        <n-select v-model:value="createModel.direction" :options="directions" />
+        <n-select v-model:value="createModel.direction" :options="directionOptions" />
       </n-form-item>
       <n-form-item path="address" :label="addressLabel">
         <ListInput
@@ -182,7 +136,7 @@ const handleCreate = async () => {
         </template>
       </n-form-item>
       <n-form-item path="strategy" :label="$gettext('Strategy')">
-        <n-select v-model:value="createModel.strategy" :options="strategies" />
+        <n-select v-model:value="createModel.strategy" :options="strategyOptions" />
       </n-form-item>
     </n-form>
     <app-button type="info" block @click="handleCreate">

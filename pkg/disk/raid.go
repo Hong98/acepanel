@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +20,6 @@ type RAID struct {
 	Arrays      []RAIDArray      `json:"arrays"`
 }
 
-// RAIDController RAID 控制器信息
 type RAIDController struct {
 	Model    string `json:"model"`
 	Serial   string `json:"serial"`
@@ -27,7 +27,6 @@ type RAIDController struct {
 	Cache    string `json:"cache_size"`
 }
 
-// RAIDArray RAID 阵列信息
 type RAIDArray struct {
 	Name          string       `json:"name"`
 	RaidLevel     string       `json:"raid_level"`
@@ -50,8 +49,7 @@ type RAIDDevice struct {
 	Serial string `json:"serial"`
 }
 
-// DetectRAID 依次探测软件 RAID (mdadm)、MegaRAID (LSI/Broadcom)、HP Smart Array、Adaptec，
-// 返回首个命中的配置，都没有时返回 nil
+// DetectRAID 返回首个探测到的 RAID 配置
 func DetectRAID(ctx context.Context) *RAID {
 	for _, detect := range []func(context.Context) *RAID{detectMdadm, detectMegaRAID, detectHPSA, detectAdaptec} {
 		if raid := detect(ctx); raid != nil {
@@ -88,11 +86,11 @@ func detectMdadm(ctx context.Context) *RAID {
 	}
 }
 
-// parseMdstat 提取 /proc/mdstat 中的阵列名
+// parseMdstat 提取 mdstat 中的阵列名
 func parseMdstat(mdstat string) []string {
 	var names []string
 	for line := range strings.SplitSeq(mdstat, "\n") {
-		// 阵列行形如 "md0 : active raid1 sdb1[1] sda1[0]"，首行的 Personalities 也是同样的格式
+		// Personalities 行与阵列行格式相同
 		if name, _, ok := strings.Cut(strings.TrimSpace(line), " : "); ok && name != "Personalities" {
 			names = append(names, name)
 		}
@@ -101,11 +99,11 @@ func parseMdstat(mdstat string) []string {
 	return names
 }
 
-// parseMdadm 解析 mdadm --detail 输出
+// parseMdadm 解析 mdadm 详情输出
 func parseMdadm(name, detail string) RAIDArray {
 	arr := RAIDArray{Name: name}
 
-	// 磁盘列表在 Number Major Minor RaidDevice State 表头之后
+	// 表头之后是磁盘列表
 	inDevSection := false
 	for line := range strings.SplitSeq(detail, "\n") {
 		line = strings.TrimSpace(line)
@@ -115,7 +113,7 @@ func parseMdadm(name, detail string) RAIDArray {
 		}
 
 		if inDevSection {
-			// 状态可能是多个词（active sync、spare rebuilding），设备路径在最后；removed 的槽位没有设备路径，只有 5 个字段
+			// 设备路径在末列，removed 槽位缺此列
 			if fields := strings.Fields(line); len(fields) >= 6 {
 				arr.Devices = append(arr.Devices, RAIDDevice{
 					Name:  fields[len(fields)-1],
@@ -169,7 +167,7 @@ func detectMegaRAID(ctx context.Context) *RAID {
 	}
 }
 
-// parseMegaRAID 解析 storcli JSON 输出
+// parseMegaRAID 解析 storcli 输出
 func parseMegaRAID(output string) ([]RAIDController, []RAIDArray) {
 	var data map[string]any
 	if err := json.Unmarshal([]byte(output), &data); err != nil {
@@ -179,7 +177,6 @@ func parseMegaRAID(output string) ([]RAIDController, []RAIDArray) {
 	var controllers []RAIDController
 	var arrays []RAIDArray
 
-	// storcli JSON 结构: Controllers[].Response Data
 	ctrlList, _ := data["Controllers"].([]any)
 	for _, ctrl := range ctrlList {
 		ctrlMap, _ := ctrl.(map[string]any)
@@ -188,7 +185,6 @@ func parseMegaRAID(output string) ([]RAIDController, []RAIDArray) {
 			continue
 		}
 
-		// 控制器基本信息
 		if basics, ok := respData["Basics"].(map[string]any); ok {
 			controllers = append(controllers, RAIDController{
 				Model:    fmt.Sprintf("%v", basics["Model"]),
@@ -197,7 +193,7 @@ func parseMegaRAID(output string) ([]RAIDController, []RAIDArray) {
 			})
 		}
 
-		// 虚拟磁盘（阵列）
+		first := len(arrays)
 		if vdList, ok := respData["VD LIST"].([]any); ok {
 			for _, vd := range vdList {
 				vdMap, _ := vd.(map[string]any)
@@ -213,7 +209,6 @@ func parseMegaRAID(output string) ([]RAIDController, []RAIDArray) {
 			}
 		}
 
-		// 物理磁盘
 		if pdList, ok := respData["PD LIST"].([]any); ok {
 			for _, pd := range pdList {
 				pdMap, _ := pd.(map[string]any)
@@ -227,9 +222,15 @@ func parseMegaRAID(output string) ([]RAIDController, []RAIDArray) {
 					Model:  fmt.Sprintf("%v", pdMap["Model"]),
 					Serial: fmt.Sprintf("%v", pdMap["SN"]),
 				}
-				// 将物理磁盘分配到对应的阵列
-				if dg, ok := pdMap["DG"].(float64); ok && int(dg) < len(arrays) {
-					arrays[int(dg)].Devices = append(arrays[int(dg)].Devices, dev)
+				dg, ok := pdMap["DG"].(float64)
+				if !ok {
+					continue
+				}
+				// 物理盘按 DG 归入本控制器的阵列，同一 DG 可有多个 VD
+				for i := first; i < len(arrays); i++ {
+					if group, _, _ := strings.Cut(arrays[i].Name, "/"); group == strconv.Itoa(int(dg)) {
+						arrays[i].Devices = append(arrays[i].Devices, dev)
+					}
 				}
 			}
 		}
@@ -261,7 +262,7 @@ func detectHPSA(ctx context.Context) *RAID {
 	}
 }
 
-// parseHPSA 解析 ssacli 文本输出
+// parseHPSA 按缩进划分段落解析 ssacli 输出
 func parseHPSA(output string) ([]RAIDController, []RAIDArray) {
 	var controllers []RAIDController
 	var arrays []RAIDArray
@@ -269,41 +270,66 @@ func parseHPSA(output string) ([]RAIDController, []RAIDArray) {
 	var currentCtrl *RAIDController
 	var currentArray *RAIDArray
 	var currentDev *RAIDDevice
+	// 控制器自身字段的缩进，更深的属于子段落
+	ctrlFieldIndent, arrayIndent, devIndent := -1, 0, 0
+
+	closeDev := func() {
+		if currentDev != nil {
+			currentArray.Devices = append(currentArray.Devices, *currentDev)
+			currentDev = nil
+		}
+	}
+	closeArray := func() {
+		closeDev()
+		if currentArray != nil {
+			arrays = append(arrays, *currentArray)
+			currentArray = nil
+		}
+	}
 
 	for line := range strings.SplitSeq(output, "\n") {
 		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		if currentDev != nil && indent <= devIndent {
+			closeDev()
+		}
+		if currentArray != nil && indent <= arrayIndent {
+			closeArray()
+		}
 
-		// 控制器
-		if strings.Contains(trimmed, "Smart Array") || strings.Contains(trimmed, "Smart HBA") {
+		switch {
+		case strings.Contains(trimmed, "Smart Array") || strings.Contains(trimmed, "Smart HBA"):
+			closeArray()
 			if currentCtrl != nil {
 				controllers = append(controllers, *currentCtrl)
 			}
 			currentCtrl = &RAIDController{Model: trimmed}
-		}
-
-		if currentCtrl != nil {
-			if after, ok := strings.CutPrefix(trimmed, "Serial Number:"); ok {
-				currentCtrl.Serial = strings.TrimSpace(after)
-			} else if after, ok := strings.CutPrefix(trimmed, "Firmware Version:"); ok {
-				currentCtrl.Firmware = strings.TrimSpace(after)
-			} else if strings.HasPrefix(trimmed, "Cache Board Present:") || strings.HasPrefix(trimmed, "Total Cache Size:") {
-				currentCtrl.Cache = colonValue(trimmed)
-			}
-		}
-
-		// 阵列
-		if strings.HasPrefix(trimmed, "Array:") || (strings.HasPrefix(trimmed, "array") && strings.Contains(trimmed, "Array")) {
-			if currentArray != nil {
-				if currentDev != nil {
-					currentArray.Devices = append(currentArray.Devices, *currentDev)
-					currentDev = nil
-				}
-				arrays = append(arrays, *currentArray)
-			}
+			ctrlFieldIndent = -1
+		case strings.HasPrefix(trimmed, "Array:") || (strings.HasPrefix(trimmed, "array") && strings.Contains(trimmed, "Array")):
+			closeArray()
 			currentArray = &RAIDArray{Name: trimmed}
-		}
-
-		if currentArray != nil {
+			arrayIndent = indent
+		// 带括号的是 Mirror Group 成员摘要，不是详情段
+		case currentArray != nil && strings.HasPrefix(trimmed, "physicaldrive") && !strings.Contains(trimmed, "("):
+			closeDev()
+			currentDev = &RAIDDevice{Name: trimmed}
+			devIndent = indent
+		case currentDev != nil:
+			if strings.HasPrefix(trimmed, "Port:") || strings.HasPrefix(trimmed, "Bay:") {
+				currentDev.Slot = colonValue(trimmed)
+			} else if after, ok := strings.CutPrefix(trimmed, "Size:"); ok {
+				currentDev.Size = strings.TrimSpace(after)
+			} else if after, ok := strings.CutPrefix(trimmed, "Status:"); ok {
+				currentDev.State = strings.TrimSpace(after)
+			} else if after, ok := strings.CutPrefix(trimmed, "Model:"); ok {
+				currentDev.Model = strings.TrimSpace(after)
+			} else if after, ok := strings.CutPrefix(trimmed, "Serial Number:"); ok {
+				currentDev.Serial = strings.TrimSpace(after)
+			}
+		case currentArray != nil:
 			if after, ok := strings.CutPrefix(trimmed, "Fault Tolerance:"); ok {
 				currentArray.RaidLevel = strings.TrimSpace(after)
 			} else if after, ok := strings.CutPrefix(trimmed, "Size:"); ok {
@@ -313,37 +339,23 @@ func parseHPSA(output string) ([]RAIDController, []RAIDArray) {
 			} else if after, ok := strings.CutPrefix(trimmed, "Strip Size:"); ok {
 				currentArray.StripSize = strings.TrimSpace(after)
 			}
-
-			// 物理磁盘
-			if strings.HasPrefix(trimmed, "physicaldrive") {
-				if currentDev != nil {
-					currentArray.Devices = append(currentArray.Devices, *currentDev)
-				}
-				currentDev = &RAIDDevice{Name: trimmed}
+		case currentCtrl != nil:
+			if ctrlFieldIndent < 0 {
+				ctrlFieldIndent = indent
 			}
-			if currentDev != nil {
-				if strings.HasPrefix(trimmed, "Port:") || strings.HasPrefix(trimmed, "Bay:") {
-					currentDev.Slot = colonValue(trimmed)
-				} else if after, ok := strings.CutPrefix(trimmed, "Size:"); ok {
-					currentDev.Size = strings.TrimSpace(after)
-				} else if after, ok := strings.CutPrefix(trimmed, "Status:"); ok {
-					currentDev.State = strings.TrimSpace(after)
-				} else if after, ok := strings.CutPrefix(trimmed, "Model:"); ok {
-					currentDev.Model = strings.TrimSpace(after)
-				} else if after, ok := strings.CutPrefix(trimmed, "Serial Number:"); ok {
-					currentDev.Serial = strings.TrimSpace(after)
+			if indent == ctrlFieldIndent {
+				if after, ok := strings.CutPrefix(trimmed, "Serial Number:"); ok {
+					currentCtrl.Serial = strings.TrimSpace(after)
+				} else if after, ok := strings.CutPrefix(trimmed, "Firmware Version:"); ok {
+					currentCtrl.Firmware = strings.TrimSpace(after)
+				} else if strings.HasPrefix(trimmed, "Cache Board Present:") || strings.HasPrefix(trimmed, "Total Cache Size:") {
+					currentCtrl.Cache = colonValue(trimmed)
 				}
 			}
 		}
 	}
 
-	// 收尾
-	if currentDev != nil && currentArray != nil {
-		currentArray.Devices = append(currentArray.Devices, *currentDev)
-	}
-	if currentArray != nil {
-		arrays = append(arrays, *currentArray)
-	}
+	closeArray()
 	if currentCtrl != nil {
 		controllers = append(controllers, *currentCtrl)
 	}
@@ -373,7 +385,7 @@ func detectAdaptec(ctx context.Context) *RAID {
 	}
 }
 
-// parseAdaptec 解析 arcconf GETCONFIG 输出
+// parseAdaptec 解析 arcconf 输出
 func parseAdaptec(output string) ([]RAIDController, []RAIDArray) {
 	var controllers []RAIDController
 	var arrays []RAIDArray
@@ -387,7 +399,6 @@ func parseAdaptec(output string) ([]RAIDController, []RAIDArray) {
 	for line := range strings.SplitSeq(output, "\n") {
 		trimmed := strings.TrimSpace(line)
 
-		// 控制器信息
 		if strings.Contains(trimmed, "Controller Model") {
 			currentCtrl = &RAIDController{Model: colonValue(trimmed)}
 		}
@@ -399,7 +410,6 @@ func parseAdaptec(output string) ([]RAIDController, []RAIDArray) {
 			}
 		}
 
-		// 逻辑设备段
 		if strings.HasPrefix(trimmed, "Logical Device number") || strings.HasPrefix(trimmed, "Logical device number") {
 			if currentArray != nil {
 				if currentDev != nil {
@@ -422,17 +432,18 @@ func parseAdaptec(output string) ([]RAIDController, []RAIDArray) {
 				currentArray.Size = colonValue(trimmed)
 			case strings.HasPrefix(trimmed, "Status of Logical Device"), strings.HasPrefix(trimmed, "Status of logical device"):
 				currentArray.State = colonValue(trimmed)
-			case strings.HasPrefix(trimmed, "Stripe-size"), strings.HasPrefix(trimmed, "Strip Size"):
+			case strings.HasPrefix(trimmed, "Stripe-unit size"), strings.HasPrefix(trimmed, "Stripe-size"), strings.HasPrefix(trimmed, "Strip Size"):
 				currentArray.StripSize = colonValue(trimmed)
 			}
 		}
 
-		// 物理设备段
-		if strings.Contains(trimmed, "Device #") || strings.HasPrefix(trimmed, "Physical Device") {
+		// 物理设备以 "Device #" 行开头，段落标题不算
+		if strings.Contains(trimmed, "Device #") {
 			if currentDev != nil && currentArray != nil {
 				currentArray.Devices = append(currentArray.Devices, *currentDev)
 			}
 			currentDev = &RAIDDevice{Name: trimmed}
+			inLogicalDev = false
 			inPhysicalDev = true
 		}
 
@@ -447,12 +458,13 @@ func parseAdaptec(output string) ([]RAIDController, []RAIDArray) {
 			case strings.HasPrefix(trimmed, "Serial number"), strings.HasPrefix(trimmed, "Serial Number"):
 				currentDev.Serial = colonValue(trimmed)
 			case strings.HasPrefix(trimmed, "Reported Channel,Device"):
-				currentDev.Slot = colonValue(trimmed)
+				// 字段名自带冒号，按 " : " 分隔
+				_, slot, _ := strings.Cut(trimmed, " : ")
+				currentDev.Slot = strings.TrimSpace(slot)
 			}
 		}
 	}
 
-	// 收尾
 	if currentDev != nil && currentArray != nil {
 		currentArray.Devices = append(currentArray.Devices, *currentDev)
 	}
@@ -466,7 +478,7 @@ func parseAdaptec(output string) ([]RAIDController, []RAIDArray) {
 	return controllers, arrays
 }
 
-// lookPath 返回 names 中首个已安装的命令，都没有时返回空串
+// lookPath 返回 names 中首个已安装的命令
 func lookPath(names ...string) string {
 	for _, name := range names {
 		if _, err := exec.LookPath(name); err == nil {
@@ -477,7 +489,7 @@ func lookPath(names ...string) string {
 	return ""
 }
 
-// colonValue 从 "Key : Value" 格式中提取值
+// colonValue 返回首个冒号后的值
 func colonValue(line string) string {
 	_, value, _ := strings.Cut(line, ":")
 	return strings.TrimSpace(value)

@@ -16,6 +16,7 @@ import (
 	"github.com/acepanel/panel/v3/internal/app"
 	"github.com/acepanel/panel/v3/internal/biz"
 	"github.com/acepanel/panel/v3/internal/request"
+	"github.com/acepanel/panel/v3/pkg/cert"
 	"github.com/acepanel/panel/v3/pkg/io"
 	"github.com/acepanel/panel/v3/pkg/types"
 	webservertypes "github.com/acepanel/panel/v3/pkg/webserver/types"
@@ -27,11 +28,11 @@ func (nginxSetting) Get(biz.SettingKey, ...string) (string, error)          { re
 func (nginxSetting) GetBool(biz.SettingKey, ...bool) (bool, error)          { return false, nil }
 func (nginxSetting) GetSlice(biz.SettingKey, ...[]string) ([]string, error) { return nil, nil }
 
-// newWebsiteRepoForTest 把 app.Root 指到临时目录，返回仓库和名为 demo 的站点目录
+// newWebsiteRepoForTest 返回仓库和临时的 demo 站点目录
 func newWebsiteRepoForTest(t *testing.T) (*websiteRepo, string) {
 	t.Helper()
 	root := t.TempDir()
-	// .user.ini 带 +i 时 TempDir 自带的清理删不掉
+	// TempDir 无法清理带 +i 的 .user.ini
 	t.Cleanup(func() { _ = io.Remove(root) })
 	oldRoot := app.Root
 	app.Root = root
@@ -49,6 +50,73 @@ func newWebsiteRepoForTest(t *testing.T) (*websiteRepo, string) {
 	return &websiteRepo{t: gotext.NewLocale("", "en"), db: db, setting: nginxSetting{}}, siteDir
 }
 
+func TestWebsiteDefaultSite(t *testing.T) {
+	repo, _ := newWebsiteRepoForTest(t)
+	d, err := repo.dialect()
+	must.NoError(t, err)
+	site := func(name string, isDefault bool) (*biz.Website, string) {
+		t.Helper()
+		configDir := filepath.Join(app.Root, "sites", name, "config")
+		must.NoError(t, os.MkdirAll(configDir, 0755))
+		website := &biz.Website{Name: name, Type: biz.WebsiteTypeStatic, Status: true}
+		must.NoError(t, repo.db.Create(website).Error)
+		vhost, err := d.NewVhost(configDir)
+		must.NoError(t, err)
+		must.NoError(t, vhost.SetDefault(isDefault))
+		must.NoError(t, vhost.Save())
+		return website, filepath.Join(configDir, d.ConfigFile())
+	}
+	read := func(path string) string {
+		t.Helper()
+		content, err := io.Read(path)
+		must.NoError(t, err)
+		return content
+	}
+
+	id, err := repo.GetDefaultSite()
+	must.NoError(t, err)
+	check.Equal(t, id, uint(0))
+
+	holder, holderConf := site("holder", true)
+	target, targetConf := site("target", false)
+	stale := &biz.Website{Name: "stale", Type: biz.WebsiteTypeStatic, Status: true}
+	must.NoError(t, repo.db.Create(stale).Error)
+	holderOld, targetOld := read(holderConf), read(targetConf)
+
+	id, err = repo.GetDefaultSite()
+	must.NoError(t, err)
+	check.Equal(t, id, holder.ID)
+
+	t.Run("rejects missing or stale target", func(t *testing.T) {
+		_, err := repo.UpdateDefaultSite(context.Background(), stale.ID+1)
+		check.Error(t, err)
+		_, err = repo.UpdateDefaultSite(context.Background(), stale.ID)
+		check.Error(t, err)
+		check.False(t, io.Exists(filepath.Join(app.Root, "sites", stale.Name, "config", d.ConfigFile())))
+		check.Equal(t, read(holderConf), holderOld)
+	})
+
+	t.Run("restores site configs when built-in default site cannot be written", func(t *testing.T) {
+		// 有 nginx 配置目录时会真的 reload nginx
+		if io.Exists(filepath.Dir(d.DefaultSiteConf())) {
+			t.Skip("本机存在 nginx 配置目录")
+		}
+		_, err := repo.UpdateDefaultSite(context.Background(), target.ID)
+		check.Error(t, err)
+		check.Equal(t, read(holderConf), holderOld)
+		check.Equal(t, read(targetConf), targetOld)
+	})
+
+	t.Run("unsupported web server", func(t *testing.T) {
+		repo.setting = apacheSetting{}
+		id, err := repo.GetDefaultSite()
+		must.NoError(t, err)
+		check.Equal(t, id, uint(0))
+		_, err = repo.UpdateDefaultSite(context.Background(), target.ID)
+		check.Error(t, err)
+	})
+}
+
 func TestWebsiteUpdateUserIni(t *testing.T) {
 	repo, siteDir := newWebsiteRepoForTest(t)
 	sitePath := filepath.Join(siteDir, "public")
@@ -57,7 +125,7 @@ func TestWebsiteUpdateUserIni(t *testing.T) {
 	website := &biz.Website{Name: "demo", Type: biz.WebsiteTypePHP, Status: true, Path: sitePath}
 	must.NoError(t, repo.db.Create(website).Error)
 
-	// 以 runRoot 为运行目录保存一次，返回该目录下 .user.ini 的内容
+	// save 保存并返回 runRoot 下 .user.ini 的内容
 	save := func(runRoot string) string {
 		t.Helper()
 		_, err := repo.Update(context.Background(), &request.WebsiteUpdate{
@@ -79,25 +147,66 @@ func TestWebsiteUpdateUserIni(t *testing.T) {
 
 	check.Equal(t, save(sitePath), generated)
 
-	// 目录没变，手工加的内容要留着
 	custom := generated + "\nupload_max_filesize=64M\n"
 	must.NoError(t, io.Write(userIni, custom, 0644))
 	check.Equal(t, save(sitePath), custom)
 
-	// 运行目录变了才重写
 	check.Equal(t, save(subRoot), "open_basedir="+subRoot+"/:"+sitePath+":/tmp/")
 	check.Equal(t, save(sitePath), generated)
 
-	// 现成文件里没有 open_basedir 视为之前没有开启
 	must.NoError(t, io.Write(userIni, "upload_max_filesize=64M\n", 0644))
 	check.Equal(t, save(sitePath), generated)
+}
+
+func TestWebsiteUpdateSSLCert(t *testing.T) {
+	repo, siteDir := newWebsiteRepoForTest(t)
+	sitePath := filepath.Join(siteDir, "public")
+	must.NoError(t, os.MkdirAll(sitePath, 0755))
+	website := &biz.Website{Name: "demo", Type: biz.WebsiteTypeStatic, Status: true, Path: sitePath}
+	must.NoError(t, repo.db.Create(website).Error)
+	certPath := filepath.Join(siteDir, "config", "fullchain.pem")
+	keyPath := filepath.Join(siteDir, "config", "private.key")
+	must.NoError(t, io.Write(certPath, "old cert", 0600))
+	must.NoError(t, io.Write(keyPath, "old key", 0600))
+
+	crt, key, err := cert.GenerateSelfSigned([]string{"demo.test"})
+	must.NoError(t, err)
+	save := func(crt, key string) error {
+		_, err := repo.Update(context.Background(), &request.WebsiteUpdate{
+			ID:      website.ID,
+			Listens: []webservertypes.Listen{{Address: "80"}},
+			Domains: []string{"demo.test"},
+			Path:    sitePath,
+			Root:    sitePath,
+			Index:   []string{"index.html"},
+			SSL:     true,
+			SSLCert: crt,
+			SSLKey:  key,
+		})
+		return err
+	}
+	read := func(path string) string {
+		content, _ := io.Read(path)
+		return content
+	}
+
+	check.Error(t, save("broken", string(key)))
+	check.Error(t, save(string(crt), "broken"))
+	check.Equal(t, read(certPath), "old cert")
+	check.Equal(t, read(keyPath), "old key")
+
+	must.NoError(t, save(string(crt), string(key)))
+	check.Equal(t, read(certPath), string(crt))
+	check.Equal(t, read(keyPath), string(key))
+	stored := new(biz.Cert)
+	must.NoError(t, repo.db.First(stored).Error)
+	check.DeepEqual(t, stored.Domains, []string{"demo.test"})
 }
 
 type apacheSetting struct{ nginxSetting }
 
 func (apacheSetting) Get(biz.SettingKey, ...string) (string, error) { return "apache", nil }
 
-// Apache 的伪静态在运行目录的 .htaccess 里，它是网站文件：不传就不动，换运行目录时也不能带着旧目录的内容去覆盖
 func TestWebsiteUpdateHtaccess(t *testing.T) {
 	repo, siteDir := newWebsiteRepoForTest(t)
 	repo.setting = apacheSetting{}
@@ -170,7 +279,6 @@ func TestWebsiteRestoreConfig(t *testing.T) {
 		userIniExists: true,
 	}
 
-	// 重建到一半：配置目录已换新，库字段与 .user.ini 都被改过
 	must.NoError(t, os.Rename(configDir, backup.backupDir))
 	must.NoError(t, io.Write(configFile, "new", 0600))
 	must.NoError(t, io.Write(userIni, "new", 0644))
@@ -200,18 +308,16 @@ func TestWebsiteRestoreConfig(t *testing.T) {
 }
 
 func TestWebsiteRebuildPHPMyAdmin(t *testing.T) {
-	// 配置目录按 0600 创建，非 root 进不去
+	// 配置目录权限为 0600，非 root 无法访问
 	if os.Geteuid() != 0 {
 		t.Skip("需要 root")
 	}
 	repo, _ := newWebsiteRepoForTest(t)
 	configDir := filepath.Join(app.Root, "sites", "phpmyadmin", "config")
 	oldConf := filepath.Join(configDir, "openlitespeed.conf")
-	// 安装脚本为 OpenLiteSpeed 手写的站点配置
 	must.NoError(t, io.Write(filepath.Join(configDir, "openlitespeed.listen.conf"), "listen                   8888\ndomain                   *\n", 0644))
 	must.NoError(t, io.Write(oldConf, "docRoot                  /opt/ace/server/phpmyadmin\n\nscripthandler {\n  include                /opt/ace/server/openlitespeed/conf/panel/php/83.conf\n}\n", 0644))
 
-	// 没有 PHP 时不动旧配置
 	rebuilt, err := repo.RebuildPHPMyAdmin()
 	check.Error(t, err)
 	check.False(t, rebuilt)
@@ -224,7 +330,6 @@ func TestWebsiteRebuildPHPMyAdmin(t *testing.T) {
 	must.NoError(t, err)
 	check.True(t, rebuilt)
 
-	// 旧服务器的配置不留
 	check.False(t, io.Exists(oldConf))
 	check.False(t, io.Exists(filepath.Join(configDir, "openlitespeed.listen.conf")))
 
@@ -238,7 +343,6 @@ func TestWebsiteRebuildPHPMyAdmin(t *testing.T) {
 	check.Equal(t, vhost.PHP(), uint(84))
 	check.Equal(t, vhost.AccessLog(), filepath.Join(app.Root, "sites", "phpmyadmin", "log", "phpmyadmin.log"))
 
-	// 已是当前服务器的配置，不再重建
 	rebuilt, err = repo.RebuildPHPMyAdmin()
 	must.NoError(t, err)
 	check.False(t, rebuilt)

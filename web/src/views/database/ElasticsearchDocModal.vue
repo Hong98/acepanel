@@ -23,26 +23,40 @@ const model = ref({
   body: '',
 })
 
-watch(
-  () => show.value,
-  (val) => {
-    if (val && props.mode === 'view' && props.docId) {
-      loading.value = true
-      useRequest(database.esDocumentGet(props.serverId, props.index, props.docId))
-        .onSuccess(({ data }: { data: any }) => {
-          model.value = {
-            id: data.id,
-            body: JSON.stringify(JSON.parse(data.source), null, 2),
-          }
-        })
-        .onComplete(() => {
-          loading.value = false
-        })
-    } else if (val && props.mode === 'create') {
-      model.value = { id: '', body: '{\n  \n}' }
-    }
-  },
-)
+// 丢弃之前打开时迟到的读取结果
+let seq = 0
+
+// 映射关闭 _source 时原文为空串
+const formatSource = (source: string) => {
+  try {
+    return JSON.stringify(JSON.parse(source), null, 2)
+  } catch {
+    return source
+  }
+}
+
+watch(show, async (val) => {
+  if (!val) return
+  const current = ++seq
+  loading.value = false
+  if (props.mode === 'create') {
+    model.value = { id: '', body: '{\n  \n}' }
+    return
+  }
+  model.value = { id: '', body: '' }
+  if (!props.docId) return
+  loading.value = true
+  try {
+    const data: any = await database.esDocumentGet(props.serverId, props.index, props.docId)
+    if (current !== seq) return
+    model.value = { id: data.id, body: formatSource(data.source) }
+  } catch {
+    // 读取失败时不留空表单供提交
+    if (current === seq) show.value = false
+  } finally {
+    if (current === seq) loading.value = false
+  }
+})
 
 const handleSave = async () => {
   await database.esDocumentSet({

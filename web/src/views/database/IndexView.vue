@@ -4,6 +4,7 @@ defineOptions({
 })
 
 import { NButton } from 'naive-ui'
+import type { Component } from 'vue'
 import { useGettext } from 'vue3-gettext'
 
 import pgadmin from '@/api/apps/pgadmin'
@@ -12,6 +13,7 @@ import app from '@/api/panel/app'
 import database from '@/api/panel/database'
 import { useBus } from '@/components/system/composables/useBus'
 import { renderLocalIcon } from '@/utils'
+import { DATABASE_TYPES, databaseFeatures } from '@/utils/database'
 import CreateDatabaseModal from '@/views/database/CreateDatabaseModal.vue'
 import CreateUserModal from '@/views/database/CreateUserModal.vue'
 import DatabaseList from '@/views/database/DatabaseList.vue'
@@ -44,23 +46,23 @@ useRequest(app.isInstalled('pgadmin')).onSuccess(({ data }: any) => {
   pgAdminInstalled.value = data
 })
 
-// 类型标签页仅展示已添加服务器的数据库类型
-const typeTabs = [
-  'mysql',
-  'postgresql',
-  'clickhouse',
-  'mongodb',
-  'sqlite',
-  'elasticsearch',
-  'redis',
-]
-// 带数据库列表的类型标签页
-const databaseTabs = ['mysql', 'postgresql', 'clickhouse', 'mongodb', 'sqlite']
+// 没有库列表、只浏览数据的类型
+const dataViews: Record<string, Component> = {
+  redis: RedisDataView,
+  elasticsearch: ElasticsearchDataView,
+}
+
 const servers = ref<any[]>([])
 
-const availableTypes = computed(() => new Set(servers.value.map((item: any) => item.type)))
-// n-tabs 对 v-if 动态增删子 tab 不会重算指示条位置，用 key 强制重挂
-const tabsKey = computed(() => typeTabs.filter((t) => availableTypes.value.has(t)).join(','))
+const typeTabs = computed(() => {
+  const available = new Set(servers.value.map((item: any) => item.type))
+  return DATABASE_TYPES.filter(
+    (type) => available.has(type) && (databaseFeatures(type).databases || type in dataViews),
+  )
+})
+// n-tabs 增删 tab 后不重算指示条，用 key 重挂
+const tabsKey = computed(() => typeTabs.value.join(','))
+const features = computed(() => databaseFeatures(currentTab.value))
 const mysqlServers = computed(() => servers.value.filter((item: any) => item.type === 'mysql'))
 const postgresqlServers = computed(() =>
   servers.value.filter((item: any) => item.type === 'postgresql'),
@@ -69,13 +71,12 @@ const postgresqlServers = computed(() =>
 const refreshServers = () => {
   useRequest(database.serverList(1, 10000)).onSuccess(({ data }: any) => {
     servers.value = data.items || []
-    // 未初始化或停留在已消失的类型标签时定位到第一个可用类型
-    const first = typeTabs.find((t) => availableTypes.value.has(t))
+    // 未选中或所在类型标签已消失时回到首个类型
     if (
       !currentTab.value ||
-      (typeTabs.includes(currentTab.value) && !availableTypes.value.has(currentTab.value))
+      (DATABASE_TYPES.includes(currentTab.value) && !typeTabs.value.includes(currentTab.value))
     ) {
-      currentTab.value = first ?? 'server'
+      currentTab.value = typeTabs.value[0] ?? 'server'
     }
   })
 }
@@ -117,26 +118,21 @@ const handlePgAdmin = async () => {
   <PageContainer :show-footer="true">
     <template #tabs>
       <n-tabs :key="tabsKey" v-model:value="currentTab" animated>
-        <n-tab v-if="availableTypes.has('mysql')" name="mysql" tab="MySQL" />
-        <n-tab v-if="availableTypes.has('postgresql')" name="postgresql" tab="PostgreSQL" />
-        <n-tab v-if="availableTypes.has('clickhouse')" name="clickhouse" tab="ClickHouse" />
-        <n-tab v-if="availableTypes.has('mongodb')" name="mongodb" tab="MongoDB" />
-        <n-tab v-if="availableTypes.has('sqlite')" name="sqlite" tab="SQLite" />
         <n-tab
-          v-if="availableTypes.has('elasticsearch')"
-          name="elasticsearch"
-          tab="Elasticsearch"
+          v-for="type in typeTabs"
+          :key="type"
+          :name="type"
+          :tab="databaseFeatures(type).label"
         />
-        <n-tab v-if="availableTypes.has('redis')" name="redis" tab="Redis" />
         <n-tab name="user" :tab="$gettext('User')" />
         <n-tab name="server" :tab="$gettext('Server')" />
       </n-tabs>
     </template>
     <n-flex vertical>
-      <n-flex v-if="!['redis', 'elasticsearch'].includes(currentTab)" justify="space-between">
+      <n-flex v-if="!dataViews[currentTab]" justify="space-between">
         <n-flex>
           <n-button
-            v-if="['mysql', 'postgresql', 'clickhouse', 'mongodb'].includes(currentTab)"
+            v-if="features.databases"
             type="primary"
             @click="createDatabaseModalShow = true"
           >
@@ -190,7 +186,7 @@ const handlePgAdmin = async () => {
           </n-button>
         </n-flex>
         <n-input
-          v-if="databaseTabs.includes(currentTab)"
+          v-if="features.databases"
           v-model:value="keyword"
           :placeholder="$gettext('Search')"
           clearable
@@ -198,18 +194,21 @@ const handlePgAdmin = async () => {
         />
       </n-flex>
       <database-list
-        v-if="databaseTabs.includes(currentTab)"
+        v-if="features.databases"
         :key="currentTab"
         :type="currentTab"
         :keyword="keyword"
       />
-      <elasticsearch-data-view v-if="currentTab === 'elasticsearch'" type="elasticsearch" />
-      <redis-data-view v-if="currentTab === 'redis'" />
+      <component :is="dataViews[currentTab]" v-if="dataViews[currentTab]" :servers="servers" />
       <user-list v-if="currentTab === 'user'" />
       <server-list v-if="currentTab === 'server'" />
     </n-flex>
   </PageContainer>
-  <create-database-modal v-model:show="createDatabaseModalShow" :type="currentTab" />
-  <create-user-modal v-model:show="createUserModalShow" />
+  <create-database-modal
+    v-model:show="createDatabaseModalShow"
+    :type="currentTab"
+    :servers="servers"
+  />
+  <create-user-modal v-model:show="createUserModalShow" :servers="servers" />
   <server-modal v-model:show="createServerModalShow" />
 </template>

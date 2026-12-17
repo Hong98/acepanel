@@ -17,6 +17,9 @@ const formLayout = useFormLayout(120)
 const formLayoutWide = useFormLayout(140)
 const securityFormLayout = useFormLayout(160)
 
+// 接口按字节收发内存限制，表单按 MB 填写
+const MB = 1024 * 1024
+
 const currentTab = ref('basic')
 
 const model = ref({
@@ -56,7 +59,6 @@ const model = ref({
 const loading = ref(false)
 const projectType = ref('')
 
-// Restart 策略选项
 const restartOptions = [
   { label: $gettext('No restart'), value: 'no' },
   { label: $gettext('Always restart'), value: 'always' },
@@ -66,7 +68,6 @@ const restartOptions = [
   { label: $gettext('Restart on success'), value: 'on-success' },
 ]
 
-// 输出选项
 const outputOptions = [
   { label: 'journal', value: 'journal' },
   { label: 'syslog', value: 'syslog' },
@@ -76,7 +77,6 @@ const outputOptions = [
   { label: $gettext('File (truncate)'), value: 'truncate:/var/log/' },
 ]
 
-// ProtectSystem 选项
 const protectSystemOptions = [
   { label: $gettext('Disabled'), value: '' },
   { label: 'true', value: 'true' },
@@ -84,7 +84,6 @@ const protectSystemOptions = [
   { label: 'strict', value: 'strict' },
 ]
 
-// 可被依赖的系统单元
 const {
   data: units,
   loading: unitsLoading,
@@ -113,7 +112,7 @@ const renderUnitLabel = (option: SelectOption) =>
     h('span', { class: 'text-xs text-gray-400 truncate' }, option.description as string),
   ])
 
-// 不自定义的话已选标签会沿用 renderUnitLabel 连描述一起显示
+// 默认标签会沿用 renderUnitLabel 显示描述
 const renderUnitTag: SelectRenderTag = ({ option, handleClose }) =>
   h(
     NTag,
@@ -151,13 +150,12 @@ const dependencyItems = [
   },
 ] as const
 
-// 与后端一致：工作目录留空时用项目目录，缺少前导 / 时补上
+// 工作目录的默认值与前导 / 补全须与后端一致
 const workDir = computed(() => {
   const dir = model.value.working_dir.trim() || model.value.root_dir.trim()
   return dir.startsWith('/') ? dir : '/' + dir
 })
 
-// 目录选择器，exec_start 选的是启动命令要用的文件
 type PathTarget = 'root_dir' | 'working_dir' | 'exec_start' | 'read_write_paths' | 'read_only_paths'
 const showPathSelector = ref(false)
 const pathSelectorPath = ref('')
@@ -185,7 +183,6 @@ const handlePathSelected = (path: string) => {
   }
 }
 
-// 加载项目数据
 const loadProject = async () => {
   if (!editId.value) return
   loading.value = true
@@ -215,8 +212,8 @@ const loadProject = async () => {
         wants: data.wants || [],
         after: data.after || [],
         before: data.before || [],
-        memory_limit: data.memory_limit || 0,
-        cpu_quota: data.cpu_quota || '',
+        memory_limit: Math.round((data.memory_limit || 0) / MB),
+        cpu_quota: data.cpu_quota ? `${data.cpu_quota}%` : '',
         no_new_privileges: data.no_new_privileges || false,
         protect_tmp: data.protect_tmp || false,
         protect_home: data.protect_home || false,
@@ -231,7 +228,6 @@ const loadProject = async () => {
     })
 }
 
-// 监听 show 变化加载数据
 watch(show, (val) => {
   if (val && editId.value) {
     currentTab.value = 'basic'
@@ -240,23 +236,18 @@ watch(show, (val) => {
   }
 })
 
-// 环境变量操作
 const onCreateEnv = () => {
   return { key: '', value: '' }
 }
 
-// 保存
 const handleSave = async () => {
-  loading.value = true
-  useRequest(project.update(model.value.id, model.value))
-    .onSuccess(() => {
-      window.$bus.emit('project:refresh')
-      window.$message.success($gettext('Saved successfully'))
-      show.value = false
-    })
-    .onComplete(() => {
-      loading.value = false
-    })
+  await project.update(model.value.id, {
+    ...model.value,
+    memory_limit: model.value.memory_limit * MB,
+  })
+  window.$bus.emit('project:refresh')
+  window.$message.success($gettext('Saved successfully'))
+  show.value = false
 }
 </script>
 
@@ -268,7 +259,6 @@ const handleSave = async () => {
   >
     <n-spin :show="loading">
       <n-tabs v-model:value="currentTab" type="line" animated>
-        <!-- 基本设置 -->
         <n-tab-pane name="basic" :tab="$gettext('Basic Settings')">
           <n-form :model="model" v-bind="formLayout">
             <n-form-item path="name" :label="$gettext('Project Name')">
@@ -341,7 +331,6 @@ const handleSave = async () => {
           </n-form>
         </n-tab-pane>
 
-        <!-- 运行设置 -->
         <n-tab-pane name="runtime" :tab="$gettext('Runtime Settings')">
           <n-form :model="model" v-bind="formLayoutWide">
             <n-form-item path="exec_start" :label="$gettext('Start Command')">
@@ -479,7 +468,6 @@ const handleSave = async () => {
                 show-sort-button
               >
                 <template #default="{ value }">
-                  <!-- 手机上输入框各占一行，桌面按 1:2 同行 -->
                   <div flex flex-wrap gap-2 w-full items-center>
                     <n-input
                       v-model:value="value.key"
@@ -499,7 +487,6 @@ const handleSave = async () => {
           </n-form>
         </n-tab-pane>
 
-        <!-- 依赖设置 -->
         <n-tab-pane name="dependencies" :tab="$gettext('Dependencies')">
           <n-form :model="model" v-bind="formLayoutWide">
             <n-alert type="info" class="mb-4">
@@ -534,7 +521,6 @@ const handleSave = async () => {
           </n-form>
         </n-tab-pane>
 
-        <!-- 资源限制 -->
         <n-tab-pane name="resources" :tab="$gettext('Resource Limits')">
           <n-form :model="model" v-bind="formLayoutWide">
             <n-alert type="info" class="mb-4">
@@ -577,7 +563,6 @@ const handleSave = async () => {
           </n-form>
         </n-tab-pane>
 
-        <!-- 安全设置 -->
         <n-tab-pane name="security" :tab="$gettext('Security Settings')">
           <n-form :model="model" v-bind="securityFormLayout">
             <n-alert type="warning" class="mb-4">
@@ -670,14 +655,13 @@ const handleSave = async () => {
         <n-button @click="show = false">
           {{ $gettext('Cancel') }}
         </n-button>
-        <n-button type="primary" @click="handleSave" :loading="loading" :disabled="loading">
+        <app-button type="primary" :disabled="loading" @click="handleSave">
           {{ $gettext('Save') }}
-        </n-button>
+        </app-button>
       </n-flex>
     </template>
   </app-modal>
 
-  <!-- 目录选择器 -->
   <path-selector
     v-model:show="showPathSelector"
     v-model:path="pathSelectorPath"

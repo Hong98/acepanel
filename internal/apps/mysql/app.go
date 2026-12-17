@@ -74,14 +74,12 @@ func (s *App) Route(r chi.Router) {
 	r.Post("/root_password", s.SetRootPassword)
 	r.Get("/config_tune", s.GetConfigTune)
 	r.Post("/config_tune", s.UpdateConfigTune)
-	// 性能
 	r.Get("/processes", s.ProcessList)
 	r.Post("/processes/{id}/kill", s.KillProcess)
 	r.Get("/transactions", s.TransactionList)
 	r.Get("/top_sql", s.TopSQL)
 	r.Post("/top_sql/enable", s.EnableTopSQL)
 	r.Post("/top_sql/reset", s.ResetTopSQL)
-	// 维护
 	r.Get("/databases", s.DatabaseList)
 	r.Get("/tables", s.TableList)
 	r.Post("/maintenance", s.RunMaintenance)
@@ -95,7 +93,6 @@ func (s *App) Status(ctx context.Context) string {
 	return types.AggregateAppStatus(ok)
 }
 
-// Load 获取负载
 func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 	status, _ := systemctl.Status(r.Context(), "mysqld")
 	if !status {
@@ -118,23 +115,19 @@ func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, s.loadItems(s.parseStatus(raw)))
 }
 
-// GetConfig 获取配置
 func (s *App) GetConfig(w http.ResponseWriter, r *http.Request) {
-	s.log.Info(s.t.Get("app config viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", s.slug), slog.String("path", s.configPath()))
-	common.ServeConfig(w, s.configPath())
+	common.ServeConfig(w, r, s.log, s.t, s.slug, s.configPath())
 }
 
-// UpdateConfig 保存配置
 func (s *App) UpdateConfig(w http.ResponseWriter, r *http.Request) {
-	common.SaveConfig(w, r, s.log, s.t, s.slug, s.configPath(), 0644, common.Restart("mysqld"))
+	common.SaveConfig(w, r, s.log, s.t, s.slug, s.configPath(), 0644, s.apply)
 }
 
-// SlowLog 获取慢查询日志
+// SlowLog 返回慢查询日志路径
 func (s *App) SlowLog(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, app.Root+"/server/mysql/mysql-slow.log")
 }
 
-// GetRootPassword 获取root密码
 func (s *App) GetRootPassword(w http.ResponseWriter, r *http.Request) {
 	rootPassword, err := s.settingRepo.Get(biz.SettingKeyMySQLRootPassword)
 	if err != nil {
@@ -147,7 +140,6 @@ func (s *App) GetRootPassword(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, rootPassword)
 }
 
-// SetRootPassword 设置root密码
 func (s *App) SetRootPassword(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[SetRootPassword](r)
 	if err != nil {
@@ -156,18 +148,17 @@ func (s *App) SetRootPassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	oldRootPassword, _ := s.settingRepo.Get(biz.SettingKeyMySQLRootPassword)
-	// 改密后还要写回面板设置，中途取消会让面板存的密码与实际不符
+	// 改密与写回设置不随请求取消
 	ctx := context.WithoutCancel(r.Context())
 	mysql, err := db.NewMySQL(r.Context(), "root", oldRootPassword, db.MySQLSocket(app.Root), "unix")
 	if err != nil {
-		// 尝试安全模式直接改密
 		if err = db.MySQLResetRootPassword(ctx, req.Password, app.Root); err != nil {
 			service.Error(w, http.StatusInternalServerError, "%v", err)
 			return
 		}
 	} else {
 		defer mysql.Close()
-		if err = mysql.UserPassword(ctx, "root", req.Password, "localhost"); err != nil {
+		if err = mysql.UserPassword(ctx, db.User{Name: "root", Host: "localhost"}, req.Password); err != nil {
 			service.Error(w, http.StatusInternalServerError, "%v", err)
 			return
 		}
@@ -185,7 +176,6 @@ func (s *App) SetRootPassword(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, nil)
 }
 
-// GetConfigTune 获取 MySQL 配置调整参数
 func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	config, err := io.Read(s.configPath())
 	if err != nil {
@@ -201,7 +191,6 @@ func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, tune)
 }
 
-// UpdateConfigTune 更新 MySQL 配置调整参数
 func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[ConfigTune](r)
 	if err != nil {
@@ -218,17 +207,9 @@ func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 
 	config = confval.SectionINI.Write(config, s.tuneFields(req))
 
-	if err = io.Write(confPath, config, 0644); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("app config tune saved"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", s.slug), slog.String("path", confPath), slog.String("port", req.Port), slog.String("max_connections", req.MaxConnections), slog.String("innodb_buffer_pool_size", req.InnodbBufferPoolSize), slog.String("slow_query_log", req.SlowQueryLog))
-
-	service.Success(w, nil)
+	common.WriteTune(w, r, s.log, s.t, s.slug, confPath, config, 0644, s.apply, slog.String("port", req.Port), slog.String("max_connections", req.MaxConnections), slog.String("innodb_buffer_pool_size", req.InnodbBufferPoolSize), slog.String("slow_query_log", req.SlowQueryLog))
 }
 
-// ProcessList 获取进程列表
 func (s *App) ProcessList(w http.ResponseWriter, r *http.Request) {
 	mysql, err := s.connect(r.Context())
 	if err != nil {
@@ -237,26 +218,13 @@ func (s *App) ProcessList(w http.ResponseWriter, r *http.Request) {
 	}
 	defer mysql.Close()
 
-	rows, err := mysql.Query(r.Context(), `
+	processes, err := common.QueryRows(r.Context(), mysql, func(p *Process) []any {
+		return []any{&p.ID, &p.User, &p.Host, &p.DB, &p.Command, &p.Time, &p.State, &p.Info}
+	}, `
 		SELECT ID, coalesce(USER,''), coalesce(HOST,''), coalesce(DB,''), coalesce(COMMAND,''),
 		       TIME, coalesce(STATE,''), coalesce(INFO,'')
 		FROM information_schema.PROCESSLIST WHERE ID != CONNECTION_ID() ORDER BY TIME DESC`)
 	if err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-	defer func() { _ = rows.Close() }()
-
-	processes := make([]Process, 0)
-	for rows.Next() {
-		var item Process
-		if err = rows.Scan(&item.ID, &item.User, &item.Host, &item.DB, &item.Command, &item.Time, &item.State, &item.Info); err != nil {
-			service.Error(w, http.StatusInternalServerError, "%v", err)
-			return
-		}
-		processes = append(processes, item)
-	}
-	if err = rows.Err(); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
@@ -266,7 +234,6 @@ func (s *App) ProcessList(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, processes)
 }
 
-// KillProcess 终止进程
 func (s *App) KillProcess(w http.ResponseWriter, r *http.Request) {
 	id := cast.ToInt64(chi.URLParam(r, "id"))
 	if id <= 0 {
@@ -304,7 +271,9 @@ func (s *App) TransactionList(w http.ResponseWriter, r *http.Request) {
 	}
 	defer mysql.Close()
 
-	rows, err := mysql.Query(r.Context(), `
+	transactions, err := common.QueryRows(r.Context(), mysql, func(trx *Transaction) []any {
+		return []any{&trx.ID, &trx.ThreadID, &trx.State, &trx.Query, &trx.Seconds, &trx.RowsLocked, &trx.RowsModified}
+	}, `
 		SELECT trx_id, trx_mysql_thread_id, coalesce(trx_state,''), coalesce(trx_query,''),
 		       timestampdiff(SECOND, trx_started, now()), trx_rows_locked, trx_rows_modified
 		FROM information_schema.INNODB_TRX ORDER BY trx_started`)
@@ -312,23 +281,8 @@ func (s *App) TransactionList(w http.ResponseWriter, r *http.Request) {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
-	defer func() { _ = rows.Close() }()
 
-	result := Transactions{Transactions: make([]Transaction, 0), LockWaits: make([]LockWait, 0)}
-	for rows.Next() {
-		var item Transaction
-		if err = rows.Scan(&item.ID, &item.ThreadID, &item.State, &item.Query, &item.Seconds, &item.RowsLocked, &item.RowsModified); err != nil {
-			service.Error(w, http.StatusInternalServerError, "%v", err)
-			return
-		}
-		result.Transactions = append(result.Transactions, item)
-	}
-	if err = rows.Err(); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	// 锁等待对，MariaDB 与 MySQL 8 的表不同，查询失败时忽略
+	// 锁等待查询失败时忽略
 	lockSQL := `
 		SELECT r.trx_mysql_thread_id, coalesce(r.trx_query,''), b.trx_mysql_thread_id, coalesce(b.trx_query,'')
 		FROM performance_schema.data_lock_waits w
@@ -341,24 +295,16 @@ func (s *App) TransactionList(w http.ResponseWriter, r *http.Request) {
 		JOIN information_schema.INNODB_TRX r ON r.trx_id = w.requesting_trx_id
 		JOIN information_schema.INNODB_TRX b ON b.trx_id = w.blocking_trx_id`
 	}
-	if lockRows, lockErr := mysql.Query(r.Context(), lockSQL); lockErr == nil {
-		defer func() { _ = lockRows.Close() }()
-		for lockRows.Next() {
-			var item LockWait
-			if err = lockRows.Scan(&item.WaitingThreadID, &item.WaitingQuery, &item.BlockingThreadID, &item.BlockingQuery); err != nil {
-				break
-			}
-			result.LockWaits = append(result.LockWaits, item)
-		}
-		if lockRows.Err() != nil {
-			// 锁等待表结构不兼容，丢弃不完整结果
-			result.LockWaits = nil
-		}
+	waits, err := common.QueryRows(r.Context(), mysql, func(l *LockWait) []any {
+		return []any{&l.WaitingThreadID, &l.WaitingQuery, &l.BlockingThreadID, &l.BlockingQuery}
+	}, lockSQL)
+	if err != nil {
+		waits = make([]LockWait, 0)
 	}
 
 	s.log.Info(s.t.Get("mysql transaction list viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", s.slug))
 
-	service.Success(w, result)
+	service.Success(w, Transactions{Transactions: transactions, LockWaits: waits})
 }
 
 // TopSQL 获取 SQL 性能统计
@@ -386,15 +332,16 @@ func (s *App) TopSQL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if enabled == 0 {
-		// 检查是否已配置等待重启
 		config, _ := io.Read(s.configPath())
 		pending := strings.EqualFold(confval.SectionINI.GetIn(config, "mysqld", "performance_schema"), "on")
 		service.Success(w, TopSQL{Supported: true, Enabled: false, PendingRestart: pending, Items: []TopSQLItem{}})
 		return
 	}
 
-	// 排序字段即列别名，DIGEST 让同值的行在翻页时顺序固定
-	rows, err := mysql.Query(r.Context(), fmt.Sprintf(`
+	// 按列别名排序，DIGEST 保证翻页顺序稳定
+	items, err := common.QueryRows(r.Context(), mysql, func(item *TopSQLItem) []any {
+		return []any{&item.Database, &item.Calls, &item.TotalMs, &item.MeanMs, &item.RowsSent, &item.RowsExamined, &item.Query}
+	}, fmt.Sprintf(`
 		SELECT coalesce(SCHEMA_NAME,''), COUNT_STAR AS calls, SUM_TIMER_WAIT DIV 1000000000 AS total_ms,
 		       round(AVG_TIMER_WAIT/1e9,2) AS mean_ms, SUM_ROWS_SENT AS rows_sent,
 		       SUM_ROWS_EXAMINED AS rows_examined, coalesce(DIGEST_TEXT,'')
@@ -403,21 +350,6 @@ func (s *App) TopSQL(w http.ResponseWriter, r *http.Request) {
 		ORDER BY %s %s, DIGEST LIMIT ? OFFSET ?`, cmp.Or(req.Sort, "total_ms"), cmp.Or(req.Order, "desc")),
 		req.Limit, (req.Page-1)*req.Limit)
 	if err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-	defer func() { _ = rows.Close() }()
-
-	items := make([]TopSQLItem, 0)
-	for rows.Next() {
-		var item TopSQLItem
-		if err = rows.Scan(&item.Database, &item.Calls, &item.TotalMs, &item.MeanMs, &item.RowsSent, &item.RowsExamined, &item.Query); err != nil {
-			service.Error(w, http.StatusInternalServerError, "%v", err)
-			return
-		}
-		items = append(items, item)
-	}
-	if err = rows.Err(); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
@@ -457,7 +389,7 @@ func (s *App) EnableTopSQL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// my.cnf 分段，必须用 SectionINI 保证写入 [mysqld] 段内，重启后生效
+	// 写入 [mysqld] 段，重启后生效
 	config = confval.SectionINI.SetIn(config, "mysqld", "performance_schema", "on")
 	if err = io.Write(confPath, config, 0644); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
@@ -497,26 +429,11 @@ func (s *App) DatabaseList(w http.ResponseWriter, r *http.Request) {
 	}
 	defer mysql.Close()
 
-	rows, err := mysql.Query(r.Context(), `
+	databases, err := common.QueryRows(r.Context(), mysql, func(name *string) []any { return []any{name} }, `
 		SELECT SCHEMA_NAME FROM information_schema.SCHEMATA
 		WHERE SCHEMA_NAME NOT IN ('mysql','information_schema','performance_schema','sys')
 		ORDER BY SCHEMA_NAME`)
 	if err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-	defer func() { _ = rows.Close() }()
-
-	databases := make([]string, 0)
-	for rows.Next() {
-		var name string
-		if err = rows.Scan(&name); err != nil {
-			service.Error(w, http.StatusInternalServerError, "%v", err)
-			return
-		}
-		databases = append(databases, name)
-	}
-	if err = rows.Err(); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
@@ -560,7 +477,7 @@ func (s *App) TableList(w http.ResponseWriter, r *http.Request) {
 		"size":          "data_length + index_length",
 		"fragment_rate": "data_free / (data_length + index_length + data_free)",
 	}
-	// 库名和表名让同值的行在翻页时顺序固定
+	// 追加库名与表名保证翻页顺序稳定
 	rows, err := mysql.Query(r.Context(), fmt.Sprintf(`
 		SELECT table_schema, table_name, coalesce(engine,''), coalesce(table_rows,0),
 		       coalesce(data_length + index_length,0), coalesce(data_free,0)%s
@@ -600,7 +517,7 @@ func (s *App) TableList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// RunMaintenance 对表执行维护操作（异步任务）
+// RunMaintenance 以异步任务对表执行维护
 func (s *App) RunMaintenance(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[MaintenanceRun](r)
 	if err != nil {
@@ -645,7 +562,6 @@ func (s *App) RunMaintenance(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, nil)
 }
 
-// BinlogList 获取 binlog 状态
 func (s *App) BinlogList(w http.ResponseWriter, r *http.Request) {
 	mysql, err := s.connect(r.Context())
 	if err != nil {
@@ -669,7 +585,7 @@ func (s *App) BinlogList(w http.ResponseWriter, r *http.Request) {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
-	// SHOW BINARY LOGS 列数两派不同（MySQL 8 多 Encrypted 列），动态取列
+	// MySQL 8 多出 Encrypted 列，按列名取值
 	maps, err := s.rowsToMaps(rows)
 	if err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
@@ -705,7 +621,7 @@ func (s *App) PurgeBinlog(w http.ResponseWriter, r *http.Request) {
 	}
 	defer mysql.Close()
 
-	// 校验文件名存在于 binlog 列表，PURGE 不支持预编译参数
+	// PURGE 不支持预编译参数，需先校验文件名
 	rows, err := mysql.Query(r.Context(), `SHOW BINARY LOGS`)
 	if err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
@@ -731,7 +647,6 @@ func (s *App) PurgeBinlog(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, nil)
 }
 
-// ReplicationStatus 获取复制状态
 func (s *App) ReplicationStatus(w http.ResponseWriter, r *http.Request) {
 	mysql, err := s.connect(r.Context())
 	if err != nil {
@@ -742,7 +657,7 @@ func (s *App) ReplicationStatus(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := mysql.Query(r.Context(), `SHOW REPLICA STATUS`)
 	if err != nil {
-		// 老版本 fallback
+		// 旧版本只支持 SHOW SLAVE STATUS
 		if rows, err = mysql.Query(r.Context(), `SHOW SLAVE STATUS`); err != nil {
 			service.Error(w, http.StatusInternalServerError, "%v", err)
 			return
@@ -758,7 +673,7 @@ func (s *App) ReplicationStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// MySQL 8 与 MariaDB 的列名两派不同，按候选名取值
+	// 新旧版本列名不同，按候选名取值
 	pick := func(m map[string]string, keys ...string) string {
 		for _, key := range keys {
 			if v, ok := m[key]; ok && v != "" {
@@ -780,7 +695,7 @@ func (s *App) ReplicationStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// parseStatus 把 mysqladmin extended-status 的表格输出解析成变量名到值的映射
+// parseStatus 解析 extended-status 的表格输出
 func (s *App) parseStatus(raw string) map[string]string {
 	status := make(map[string]string)
 	for line := range strings.SplitSeq(raw, "\n") {
@@ -794,9 +709,8 @@ func (s *App) parseStatus(raw string) map[string]string {
 	return status
 }
 
-// loadItems 从状态变量整理出负载页的展示项，实例没有的变量不展示
+// loadItems 生成负载展示项，跳过实例没有的变量
 func (s *App) loadItems(status map[string]string) []types.NV {
-	// 命中率由多个变量算出，先并入 status 再统一按表取值
 	status["Key_hit_rate"] = s.hitRate(status, "Key_reads", "Key_read_requests")
 	status["Innodb_buffer_pool_hit_rate"] = s.hitRate(status, "Innodb_buffer_pool_reads", "Innodb_buffer_pool_read_requests")
 	// MySQL 8.0+ 删除了查询缓存功能
@@ -852,7 +766,7 @@ func (s *App) loadItems(status map[string]string) []types.NV {
 	return load
 }
 
-// hitRate 命中率 = 1 - 未命中 / 总请求，没有请求也就没有未命中，按 100% 计
+// hitRate 计算 1 - 未命中/总请求，无请求时为 100%
 func (s *App) hitRate(status map[string]string, missKey, totalKey string) string {
 	total := cast.ToFloat64(status[totalKey])
 	if total == 0 {
@@ -866,10 +780,27 @@ func (s *App) configPath() string {
 	return app.Root + "/server/mysql/conf/my.cnf"
 }
 
-// tuneFields 调优参数全部属于 [mysqld] 段，[client]、[mysqldump] 里的同名项不能动
+// apply 重启 mysqld 并把端口同步到数据库服务器记录
+func (s *App) apply(ctx context.Context) error {
+	if err := systemctl.Restart(ctx, "mysqld"); err != nil {
+		return err
+	}
+
+	config, err := io.Read(s.configPath())
+	if err != nil {
+		return err
+	}
+	return s.databaseServerRepo.UpdatePort("local_mysql", s.port(config))
+}
+
+// port 返回 [mysqld] 段的端口，未配置时为默认端口
+func (s *App) port(config string) uint {
+	return cmp.Or(cast.ToUint(confval.SectionINI.GetIn(config, "mysqld", "port")), 3306)
+}
+
+// tuneFields 只改 [mysqld] 段，其它段有同名项
 func (s *App) tuneFields(t *ConfigTune) []confval.Field {
 	return []confval.Field{
-		// 常规设置
 		{Section: "mysqld", Key: "port", Value: &t.Port},
 		{Section: "mysqld", Key: "max_connections", Value: &t.MaxConnections},
 		{Section: "mysqld", Key: "max_connect_errors", Value: &t.MaxConnectErrors},
@@ -877,7 +808,6 @@ func (s *App) tuneFields(t *ConfigTune) []confval.Field {
 		{Section: "mysqld", Key: "table_open_cache", Value: &t.TableOpenCache},
 		{Section: "mysqld", Key: "max_allowed_packet", Value: &t.MaxAllowedPacket},
 		{Section: "mysqld", Key: "open_files_limit", Value: &t.OpenFilesLimit},
-		// 性能调整
 		{Section: "mysqld", Key: "key_buffer_size", Value: &t.KeyBufferSize},
 		{Section: "mysqld", Key: "sort_buffer_size", Value: &t.SortBufferSize},
 		{Section: "mysqld", Key: "read_buffer_size", Value: &t.ReadBufferSize},
@@ -888,7 +818,6 @@ func (s *App) tuneFields(t *ConfigTune) []confval.Field {
 		{Section: "mysqld", Key: "tmp_table_size", Value: &t.TmpTableSize},
 		{Section: "mysqld", Key: "max_heap_table_size", Value: &t.MaxHeapTableSize},
 		{Section: "mysqld", Key: "myisam_sort_buffer_size", Value: &t.MyisamSortBufferSize},
-		// InnoDB
 		{Section: "mysqld", Key: "innodb_buffer_pool_size", Value: &t.InnodbBufferPoolSize},
 		{Section: "mysqld", Key: "innodb_log_buffer_size", Value: &t.InnodbLogBufferSize},
 		{Section: "mysqld", Key: "innodb_flush_log_at_trx_commit", Value: &t.InnodbFlushLogAtTrxCommit},
@@ -896,14 +825,13 @@ func (s *App) tuneFields(t *ConfigTune) []confval.Field {
 		{Section: "mysqld", Key: "innodb_max_dirty_pages_pct", Value: &t.InnodbMaxDirtyPagesPct},
 		{Section: "mysqld", Key: "innodb_read_io_threads", Value: &t.InnodbReadIoThreads},
 		{Section: "mysqld", Key: "innodb_write_io_threads", Value: &t.InnodbWriteIoThreads},
-		// 日志
 		{Section: "mysqld", Key: "slow_query_log", Value: &t.SlowQueryLog},
 		{Section: "mysqld", Key: "long_query_time", Value: &t.LongQueryTime},
 	}
 }
 
-// connect 以 root 用户通过 unix socket 连接
-func (s *App) connect(ctx context.Context) (db.Operator, error) {
+// connect 以 root 经 unix socket 连接
+func (s *App) connect(ctx context.Context) (*db.MySQL, error) {
 	rootPassword, err := s.settingRepo.Get(biz.SettingKeyMySQLRootPassword)
 	if err != nil {
 		return nil, err
@@ -912,16 +840,15 @@ func (s *App) connect(ctx context.Context) (db.Operator, error) {
 	return db.NewMySQL(ctx, "root", rootPassword, db.MySQLSocket(app.Root), "unix")
 }
 
-// isMariaDB 判断当前实例是否为 MariaDB
-func (s *App) isMariaDB(ctx context.Context, op db.Operator) bool {
+func (s *App) isMariaDB(ctx context.Context, mysql *db.MySQL) bool {
 	var version string
-	if err := op.QueryRow(ctx, `SELECT VERSION()`).Scan(&version); err != nil {
+	if err := mysql.QueryRow(ctx, `SELECT VERSION()`).Scan(&version); err != nil {
 		return false
 	}
 	return strings.Contains(strings.ToLower(version), "mariadb")
 }
 
-// rowsToMaps 将查询结果按列名转为 map，用于列名/列数不固定的查询
+// rowsToMaps 按列名把查询结果转为 map
 func (s *App) rowsToMaps(rows *sql.Rows) ([]map[string]string, error) {
 	defer func() { _ = rows.Close() }()
 

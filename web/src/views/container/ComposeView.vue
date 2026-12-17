@@ -4,6 +4,7 @@ import { useGettext } from 'vue3-gettext'
 
 import container from '@/api/panel/container'
 import AppButton from '@/components/system/AppButton.vue'
+import { useBulkDelete } from '@/components/system/composables/useBulkDelete'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
 import { useFileStore } from '@/stores'
@@ -32,12 +33,10 @@ const updateModel = ref({
 })
 const updateModal = ref(false)
 
-// Compose 启动状态
 const upModal = ref(false)
 const upComposeName = ref('')
 const upCommand = ref('')
 
-// 处理 Compose 启动
 const handleComposeUp = (row: any, force: boolean) => {
   upComposeName.value = row.name
   let cmd = `docker compose -f ${row.path}/docker-compose.yml up -d`
@@ -48,7 +47,6 @@ const handleComposeUp = (row: any, force: boolean) => {
   upModal.value = true
 }
 
-// Compose 启动完成
 const handleUpComplete = () => {
   refresh()
   forcePull.value = false
@@ -209,50 +207,36 @@ const { loading, data, page, pageSize, refresh, pagination } = usePagedTable((pa
   container.composeList(page, pageSize),
 )
 
-const handleCreate = () => {
-  loading.value = true
-  useRequest(container.composeCreate(createModel.value))
-    .onSuccess(() => {
-      refresh()
-      window.$message.success($gettext('Created successfully'))
-    })
-    .onComplete(() => {
-      loading.value = false
-      createModal.value = false
-      createModel.value = {
-        name: '',
-        compose: '',
-        envs: [],
-      }
-    })
-}
-
-const handleUpdate = () => {
-  loading.value = true
-  useRequest(container.composeUpdate(updateModel.value.name, updateModel.value))
-    .onSuccess(() => {
-      refresh()
-      window.$message.success($gettext('Update successful'))
-    })
-    .onComplete(() => {
-      loading.value = false
-      updateModal.value = false
-      updateModel.value = {
-        name: '',
-        compose: '',
-        envs: [],
-      }
-    })
-}
-
-const handleBatchDelete = async () => {
-  const promises = selectedRowKeys.value.map((name: any) => container.composeRemove(name))
-  await Promise.all(promises)
-
-  selectedRowKeys.value = []
+const handleCreate = async () => {
+  await container.composeCreate(createModel.value)
+  createModal.value = false
+  createModel.value = {
+    name: '',
+    compose: '',
+    envs: [],
+  }
   refresh()
-  window.$message.success($gettext('Delete successful'))
+  window.$message.success($gettext('Created successfully'))
 }
+
+const handleUpdate = async () => {
+  await container.composeUpdate(updateModel.value.name, updateModel.value)
+  updateModal.value = false
+  updateModel.value = {
+    name: '',
+    compose: '',
+    envs: [],
+  }
+  refresh()
+  window.$message.success($gettext('Update successful'))
+}
+
+const handleBatchDelete = useBulkDelete(
+  selectedRowKeys,
+  (name: string) => container.composeRemove(name),
+  refresh,
+  { message: $gettext('Delete successful') },
+)
 </script>
 
 <template>
@@ -304,9 +288,9 @@ const handleBatchDelete = async () => {
         />
       </n-form-item>
     </n-form>
-    <n-button type="info" block :loading="loading" :disabled="loading" @click="handleCreate">
+    <app-button type="info" block @click="handleCreate">
       {{ $gettext('Submit') }}
-    </n-button>
+    </app-button>
   </app-modal>
   <app-modal v-model:show="updateModal" :title="$gettext('Edit Compose')">
     <n-form :model="updateModel">
@@ -322,9 +306,9 @@ const handleBatchDelete = async () => {
         />
       </n-form-item>
     </n-form>
-    <n-button type="info" block :loading="loading" :disabled="loading" @click="handleUpdate">
+    <app-button type="info" block @click="handleUpdate">
       {{ $gettext('Submit') }}
-    </n-button>
+    </app-button>
   </app-modal>
   <pty-terminal-modal
     v-model:show="upModal"

@@ -6,11 +6,9 @@ defineOptions({
 import { NButton } from 'naive-ui'
 import { useGettext } from 'vue3-gettext'
 
-import app from '@/api/panel/app'
 import cert from '@/api/panel/cert'
-import website from '@/api/panel/website'
+import { fetchWebsites } from '@/api/panel/website'
 import { useBus } from '@/components/system/composables/useBus'
-import { WEBSERVER_SLUGS } from '@/utils'
 import AccountModal from '@/views/cert/AccountModal.vue'
 import AccountView from '@/views/cert/AccountView.vue'
 import CertModal from '@/views/cert/CertModal.vue'
@@ -27,66 +25,38 @@ const createCert = ref(false)
 const createDNS = ref(false)
 const createAccount = ref(false)
 
-const algorithms = ref<any>([])
-const websites = ref<any>([])
-const dns = ref<any>([])
-const accounts = ref<any>([])
-const dnsProviders = ref<any>([])
-const caProviders = ref<any>([])
+// 不受证书页操作影响，只在进入页面时加载
+const { data: algorithms } = useRequest(cert.algorithms, { initialData: [] })
+const { data: dnsProviders } = useRequest(cert.dnsProviders, { initialData: [] })
+const { data: caProviders } = useRequest(cert.caProviders, { initialData: [] })
 
-const getAsyncData = () => {
-  useRequest(cert.algorithms()).onSuccess(({ data }) => {
-    algorithms.value = data
-  })
-
-  websites.value = []
-  useRequest(app.isInstalled(WEBSERVER_SLUGS)).onSuccess(({ data }) => {
-    if (data) {
-      useRequest(website.list('all', 1, 10000)).onSuccess(({ data }) => {
-        for (const item of data.items) {
-          websites.value.push({
-            label: item.name,
-            value: item.id,
-            domains: item.domains,
-          })
-        }
-      })
-    }
-  })
-
-  dns.value = []
-  useRequest(cert.dns(1, 10000)).onSuccess(({ data }) => {
-    for (const item of data.items) {
-      dns.value.push({
-        label: item.name,
-        value: item.id,
-      })
-    }
-  })
-
-  useRequest(cert.dnsProviders()).onSuccess(({ data }) => {
-    dnsProviders.value = data
-  })
-  useRequest(cert.caProviders()).onSuccess(({ data }) => {
-    caProviders.value = data
-    accounts.value = []
-    useRequest(cert.accounts(1, 10000)).onSuccess(({ data }) => {
-      for (const item of data.items) {
-        const caLabel = caProviders.value?.find((ca: any) => ca.value === item.ca)?.label
-        accounts.value.push({
-          label: `${item.email} (${caLabel ?? item.ca})`,
-          value: item.id,
-        })
-      }
-    })
-  })
-}
-
-onMounted(() => {
-  getAsyncData()
+const websites = ref<any[]>([])
+fetchWebsites().then((items) => {
+  websites.value = items.map((item: any) => ({
+    label: item.name,
+    value: item.id,
+    domains: item.domains,
+  }))
 })
 
-useBus('cert:refresh-async', getAsyncData)
+const { data: dnsList, send: refreshDns } = useRequest(() => cert.dns(1, 10000), {
+  initialData: { items: [] },
+})
+const dns = computed(() =>
+  dnsList.value.items.map((item: any) => ({ label: item.name, value: item.id })),
+)
+useBus('cert:refresh-dns', refreshDns)
+
+const { data: accountList, send: refreshAccounts } = useRequest(() => cert.accounts(1, 10000), {
+  initialData: { items: [] },
+})
+const accounts = computed(() =>
+  accountList.value.items.map((item: any) => {
+    const caLabel = caProviders.value.find((ca: any) => ca.value === item.ca)?.label
+    return { label: `${item.email} (${caLabel ?? item.ca})`, value: item.id }
+  }),
+)
+useBus('cert:refresh-account', refreshAccounts)
 </script>
 
 <template>

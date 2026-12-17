@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import copy2clipboard from '@vavt/copy2clipboard'
-import { NButton, NFlex, NInput, NInputGroup, NTag } from 'naive-ui'
+import { NButton, NFlex, NInput, NInputGroup, NSpin, NTag, NTooltip } from 'naive-ui'
 import { useGettext } from 'vue3-gettext'
 
 import database from '@/api/panel/database'
@@ -9,57 +9,46 @@ import { useBus } from '@/components/system/composables/useBus'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
 import { formatDateTime } from '@/utils'
+import { databaseFeatures } from '@/utils/database'
 import ServerModal from '@/views/database/ServerModal.vue'
-
-const props = defineProps<{
-  type?: string
-}>()
 
 const { $gettext } = useGettext()
 const { confirmDelete, confirmAction } = useConfirm()
 const updateModal = ref(false)
-const updateID = ref(0)
+const updateServer = ref<any>()
 
-// 终端弹窗
 const terminalModal = ref(false)
 const terminalTitle = ref('')
 const terminalCommand = ref('')
 
-// 打开数据库终端
 const openTerminal = (row: any) => {
   if (row.type === 'mysql') {
-    terminalTitle.value = `MySQL - ${row.name}`
     terminalCommand.value = `mysql -u'${row.username}' -p'${row.password}' -h'${row.host}' -P'${row.port}'`
   } else if (row.type === 'postgresql') {
-    terminalTitle.value = `PostgreSQL - ${row.name}`
     if (row.password) {
       terminalCommand.value = `PGPASSWORD='${row.password}' psql -U '${row.username}' -h '${row.host}' -p '${row.port}'`
     } else {
       terminalCommand.value = `su - postgres -c 'psql'`
     }
   } else if (row.type === 'redis') {
-    terminalTitle.value = `Redis - ${row.name}`
     if (row.password) {
       terminalCommand.value = `redis-cli -h '${row.host}' -p '${row.port}' -a '${row.password}'`
     } else {
       terminalCommand.value = `redis-cli -h '${row.host}' -p '${row.port}'`
     }
   } else if (row.type === 'clickhouse') {
-    terminalTitle.value = `ClickHouse - ${row.name}`
     terminalCommand.value = `clickhouse-client --host '${row.host}' --port 9000 --user '${row.username}' --password '${row.password}'`
   } else if (row.type === 'mongodb') {
-    terminalTitle.value = `MongoDB - ${row.name}`
     terminalCommand.value = `mongosh mongodb://${row.username}:${row.password}@${row.host}:${row.port}/admin`
   } else if (row.type === 'sqlite') {
-    terminalTitle.value = `SQLite - ${row.name}`
     terminalCommand.value = `sqlite3 '${row.host}'`
   } else if (row.type === 'elasticsearch') {
-    terminalTitle.value = `Elasticsearch - ${row.name}`
     terminalCommand.value = `curl -s 'http://${row.host}:${row.port}/_cat/indices?v'`
   } else {
     window.$message.error($gettext('Unsupported database type'))
     return
   }
+  terminalTitle.value = `${databaseFeatures(row.type).label} - ${row.name}`
   terminalModal.value = true
 }
 
@@ -117,7 +106,7 @@ const columns: any = [
     width: 150,
     render(row: any) {
       return h(NTag, null, {
-        default: () => `${row.host}:${row.port}`,
+        default: () => (databaseFeatures(row.type).file ? row.host : `${row.host}:${row.port}`),
       })
     },
   },
@@ -145,11 +134,13 @@ const columns: any = [
     key: 'status',
     width: 100,
     render(row: any) {
-      return h(
-        NTag,
-        { type: row.status === 'valid' ? 'success' : 'error' },
-        { default: () => (row.status === 'valid' ? $gettext('Valid') : $gettext('Invalid')) },
-      )
+      const status = statuses.get(row.id)
+      if (!status) return h(NSpin, { size: 'small' })
+      if (status.valid) return h(NTag, { type: 'success' }, { default: () => $gettext('Valid') })
+      return h(NTooltip, null, {
+        trigger: () => h(NTag, { type: 'error' }, { default: () => $gettext('Invalid') }),
+        default: () => status.error,
+      })
     },
   },
   {
@@ -178,7 +169,7 @@ const columns: any = [
           { default: () => $gettext('Terminal') },
         ),
       ]
-      if (!['redis', 'mongodb', 'sqlite', 'elasticsearch'].includes(row.type)) {
+      if (databaseFeatures(row.type).access !== '') {
         items.push(
           h(
             AppButton,
@@ -195,7 +186,6 @@ const columns: any = [
                 })
                 if (!ok) return
                 await database.serverSync(row.id)
-                refresh()
                 window.$message.success($gettext('Synchronized successfully'))
               },
             },
@@ -203,7 +193,7 @@ const columns: any = [
           ),
         )
       }
-      // 内置服务器的凭据由面板随应用设置同步，不提供修改
+      // 内置服务器的凭据随应用设置同步
       if (!row.built_in) {
         items.push(
           h(
@@ -212,7 +202,7 @@ const columns: any = [
               size: 'small',
               type: 'primary',
               onClick: () => {
-                updateID.value = row.id
+                updateServer.value = row
                 updateModal.value = true
               },
             },
@@ -226,7 +216,7 @@ const columns: any = [
           {
             size: 'small',
             type: 'error',
-            // 内置服务器直接提示，不返回 Promise，否则按钮会闪一下加载图标
+            // 内置服务器不返回 Promise，避免按钮闪现加载态
             onClick: () => {
               if (row.built_in) {
                 window.$message.error(
@@ -248,8 +238,24 @@ const columns: any = [
 ]
 
 const { loading, data, page, pageSize, refresh, pagination } = usePagedTable((page, pageSize) =>
-  database.serverList(page, pageSize, props.type),
+  database.serverList(page, pageSize),
 )
+
+// 连通性逐行探测，丢弃过期批次的结果
+const statuses = reactive(new Map<number, { valid: boolean; error: string }>())
+let statusBatch = 0
+watch(data, (rows: any[]) => {
+  const batch = ++statusBatch
+  statuses.clear()
+  for (const row of rows) {
+    void database
+      .serverStatus(row.id)
+      .catch((error: Error) => ({ valid: false, error: error.message }))
+      .then((status: any) => {
+        if (batch === statusBatch) statuses.set(row.id, status)
+      })
+  }
+})
 
 const handleDelete = async (id: number) => {
   const ok = await confirmDelete({
@@ -258,7 +264,6 @@ const handleDelete = async (id: number) => {
   })
   if (!ok) return
   await database.serverDelete(id)
-  // 广播刷新,数据库页需要同步更新类型标签页
   window.$bus.emit('database-server:refresh')
   window.$message.success($gettext('Deleted successfully'))
 }
@@ -289,11 +294,10 @@ useBus('database-server:refresh', refresh)
     :loading="loading"
     :columns="columns"
     :data="data"
-    :row-key="(row: any) => row.name"
+    :row-key="(row: any) => row.id"
     :pagination="pagination"
   />
-  <server-modal v-model:show="updateModal" :edit-id="updateID" />
-  <!-- 终端弹窗 -->
+  <server-modal v-model:show="updateModal" :server="updateServer" />
   <pty-terminal-modal
     v-model:show="terminalModal"
     :title="terminalTitle"

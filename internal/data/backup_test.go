@@ -1,6 +1,8 @@
 package data
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,12 +12,18 @@ import (
 	"github.com/libtnb/assert/check"
 	"github.com/libtnb/assert/must"
 	"github.com/samber/lo"
+
+	"github.com/acepanel/panel/v3/internal/biz"
+	mocks "github.com/acepanel/panel/v3/internal/mocks/biz"
+	"github.com/acepanel/panel/v3/pkg/io"
+	"github.com/acepanel/panel/v3/pkg/storage"
+	"github.com/acepanel/panel/v3/pkg/types"
 )
 
 func TestClearExpiredKeepsNewest(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
-	// 文件名里的时间与新旧相反，确认取舍看的是修改时间
+	// 文件名时间与修改时间相反
 	for i, name := range []string{
 		"site_20260101000001.tar.gz",
 		"site_20260101000002.tar.gz",
@@ -35,7 +43,6 @@ func TestClearExpiredKeepsNewest(t *testing.T) {
 		return lo.Map(entries, func(entry os.DirEntry, _ int) string { return entry.Name() })
 	}
 
-	// 备份名称整段相等才算同一份，site_test 和 site2 不受 site 的清理影响
 	repo := &backupRepo{t: gotext.NewLocale("", "en")}
 	must.NoError(t, repo.ClearExpired(dir, "site", 2))
 	check.DeepEqual(t, remaining(), []string{
@@ -46,7 +53,66 @@ func TestClearExpiredKeepsNewest(t *testing.T) {
 		"site_test_20260101000001.tar.gz",
 	})
 
-	// 备份名称为空时目录内所有备份一起计份
 	must.NoError(t, repo.ClearExpired(dir, "", 1))
 	check.DeepEqual(t, remaining(), []string{"site_20260101000001.tar.gz", "site_20260101000004.txt"})
+}
+
+func TestCreatePathUploadsArchive(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	target := t.TempDir()
+	must.NoError(t, os.WriteFile(filepath.Join(target, "a.txt"), []byte("a"), 0644))
+	storeDir := t.TempDir()
+	client, err := storage.NewLocal(storeDir)
+	must.NoError(t, err)
+
+	repo := &backupRepo{t: gotext.NewLocale("", "en"), setting: &mocks.SettingRepo{
+		GetFunc: func(biz.SettingKey, ...string) (string, error) { return "tar.gz", nil },
+	}}
+	must.NoError(t, repo.createPath(t.Context(), "data_20260101000000", client, target))
+	entries, err := os.ReadDir(filepath.Join(storeDir, string(biz.BackupTypePath)))
+	must.NoError(t, err)
+	check.DeepEqual(t, lo.Map(entries, func(entry os.DirEntry, _ int) string { return entry.Name() }), []string{"data_20260101000000.tar.gz"})
+}
+
+func TestRestoreWebsiteFromRelativePath(t *testing.T) {
+	sitePath := filepath.Join(t.TempDir(), "site")
+	must.NoError(t, os.MkdirAll(sitePath, 0755))
+	must.NoError(t, os.WriteFile(filepath.Join(sitePath, "old.html"), []byte("old"), 0644))
+
+	backupDir := t.TempDir()
+	archive, err := os.Create(filepath.Join(backupDir, "site.tar.gz"))
+	must.NoError(t, err)
+	gz := gzip.NewWriter(archive)
+	tw := tar.NewWriter(gz)
+	must.NoError(t, tw.WriteHeader(&tar.Header{Name: "index.html", Mode: 0644, Size: 3}))
+	_, err = tw.Write([]byte("new"))
+	must.NoError(t, err)
+	must.NoError(t, tw.Close())
+	must.NoError(t, gz.Close())
+	must.NoError(t, archive.Close())
+	t.Chdir(backupDir)
+
+	repo := &backupRepo{t: gotext.NewLocale("", "en"), website: &mocks.WebsiteRepo{
+		GetByNameFunc: func(string) (*types.WebsiteSetting, error) { return &types.WebsiteSetting{Path: sitePath}, nil },
+	}}
+	must.NoError(t, repo.Restore(t.Context(), biz.BackupTypeWebsite, "site.tar.gz", "site"))
+	content, err := os.ReadFile(filepath.Join(sitePath, "index.html"))
+	must.NoError(t, err)
+	check.Equal(t, string(content), "new")
+	check.False(t, io.Exists(filepath.Join(sitePath, "old.html")))
+}
+
+func TestSelectWebsiteBackupKeepsRAR(t *testing.T) {
+	dir := t.TempDir()
+	must.NoError(t, os.WriteFile(filepath.Join(dir, "release.rar"), []byte("Rar!\x1a\x07\x01\x00"), 0600))
+
+	root, err := new(backupRepo).selectWebsiteBackup(t.Context(), dir)
+	must.NoError(t, err)
+	check.Equal(t, root, dir)
+}
+
+func TestDatabaseArchiveExtDetectsRAR(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dump")
+	must.NoError(t, os.WriteFile(path, []byte("Rar!\x1a\x07\x01\x00"), 0600))
+	check.Equal(t, (&backupRepo{}).databaseArchiveExt(path), ".7z")
 }

@@ -4,6 +4,7 @@ import { useGettext } from 'vue3-gettext'
 
 import container from '@/api/panel/container'
 import AppButton from '@/components/system/AppButton.vue'
+import { useBulkDelete } from '@/components/system/composables/useBulkDelete'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
 import { formatDateTime } from '@/utils'
@@ -11,7 +12,7 @@ import { formatDateTime } from '@/utils'
 const { $gettext } = useGettext()
 const { confirmDelete } = useConfirm()
 
-const createModel = ref({
+const defaultModel = () => ({
   name: '',
   driver: 'bridge',
   ipv4: {
@@ -29,6 +30,8 @@ const createModel = ref({
   options: [],
   labels: [],
 })
+
+const createModel = ref(defaultModel())
 
 const options = [
   { label: 'bridge', value: 'bridge' },
@@ -120,7 +123,7 @@ const columns: any = [
         {
           size: 'small',
           type: 'error',
-          disabled: row.name === 'acepanel-network', // 不允许删除 acepanel-network
+          disabled: row.name === 'acepanel-network',
           onClick: async () => {
             const ok = await confirmDelete({
               content: $gettext('Are you sure you want to delete?'),
@@ -150,33 +153,29 @@ const handlePrune = async () => {
   window.$message.success($gettext('Cleanup successful'))
 }
 
-const handleBulkDelete = async () => {
-  // 排除受保护的 acepanel-network，避免触发后端拦截
-  const protectedIds = new Set(
-    data.value
-      ?.filter((item: any) => item.name === 'acepanel-network')
-      .map((item: any) => item.id) ?? [],
-  )
-  const ids = selectedRowKeys.value.filter((id: any) => !protectedIds.has(id))
-  const promises = ids.map((id: any) => container.networkRemove(id))
-  await Promise.all(promises)
+const handleBulkDelete = useBulkDelete(
+  selectedRowKeys,
+  (id: string) => container.networkRemove(id),
+  refresh,
+  {
+    // 后端拒绝删除 acepanel-network
+    keys: () => {
+      const protectedIds = new Set(
+        data.value
+          ?.filter((item: any) => item.name === 'acepanel-network')
+          .map((item: any) => item.id) ?? [],
+      )
+      return selectedRowKeys.value.filter((id: string) => !protectedIds.has(id))
+    },
+  },
+)
 
-  selectedRowKeys.value = []
+const handleCreate = async () => {
+  await container.networkCreate(createModel.value)
+  createModal.value = false
+  createModel.value = defaultModel()
   refresh()
-  window.$message.success($gettext('Deleted successfully'))
-}
-
-const handleCreate = () => {
-  loading.value = true
-  useRequest(container.networkCreate(createModel.value))
-    .onSuccess(() => {
-      refresh()
-      window.$message.success($gettext('Created successfully'))
-    })
-    .onComplete(() => {
-      loading.value = false
-      createModal.value = false
-    })
+  window.$message.success($gettext('Created successfully'))
 }
 </script>
 
@@ -300,8 +299,8 @@ const handleCreate = () => {
         />
       </n-form-item>
     </n-form>
-    <n-button type="info" block :loading="loading" :disabled="loading" @click="handleCreate">
+    <app-button type="info" block @click="handleCreate">
       {{ $gettext('Submit') }}
-    </n-button>
+    </app-button>
   </app-modal>
 </template>

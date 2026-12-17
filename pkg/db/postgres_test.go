@@ -8,7 +8,6 @@ import (
 	"github.com/libtnb/assert/must"
 )
 
-// 用户名、密码、库名里的反斜杠和单引号要原样到达驱动
 func TestPostgresDSNEscape(t *testing.T) {
 	cases := []struct{ username, password, dbname string }{
 		{`postgres`, `plain`, `postgres`},
@@ -23,5 +22,24 @@ func TestPostgresDSNEscape(t *testing.T) {
 		check.Equal(t, cfg.Password, c.password)
 		check.Equal(t, cfg.Database, c.dbname)
 		check.Equal(t, cfg.Host, "127.0.0.1")
+	}
+}
+
+func TestPostgresRoleOthers(t *testing.T) {
+	cases := []struct {
+		name string
+		role postgresRole
+		want []string
+	}{
+		{"plain", postgresRole{}, nil},
+		{"superuser", postgresRole{super: true}, []string{"SUPERUSER"}},
+		{"attributes", postgresRole{createDB: true, createRole: true}, []string{"CREATEDB", "CREATEROLE"}},
+		{"member", postgresRole{memberOf: []string{"pg_read_all_data", "app,team"}}, []string{"MEMBER OF pg_read_all_data", "MEMBER OF app,team"}},
+		{"all", postgresRole{super: true, createDB: true, createRole: true, memberOf: []string{"admins"}}, []string{"SUPERUSER", "CREATEDB", "CREATEROLE", "MEMBER OF admins"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			check.DeepEqual(t, c.role.others(), c.want)
+		})
 	}
 }

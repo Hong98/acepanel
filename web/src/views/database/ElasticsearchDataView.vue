@@ -4,7 +4,6 @@ import { useGettext } from 'vue3-gettext'
 
 import database from '@/api/panel/database'
 import AppButton from '@/components/system/AppButton.vue'
-import { useBus } from '@/components/system/composables/useBus'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
 import ElasticsearchDocModal from '@/views/database/ElasticsearchDocModal.vue'
@@ -12,80 +11,66 @@ import ElasticsearchDocModal from '@/views/database/ElasticsearchDocModal.vue'
 const { confirmDelete } = useConfirm()
 
 const props = defineProps<{
-  type: string
+  servers: any[]
 }>()
 
 const { $gettext } = useGettext()
 
-// 服务器选择
 const selectedServer = ref<number | null>(null)
-const serverOptions = ref<any[]>([])
-const serverLoading = ref(false)
+const serverOptions = computed(() =>
+  props.servers
+    .filter((server) => server.type === 'elasticsearch')
+    .map((server) => ({
+      label: `${server.name} (${server.host}:${server.port})`,
+      value: server.id,
+    })),
+)
 
-// 索引选择
 const selectedIndex = ref('')
 const indices = ref<any[]>([])
 const indicesLoading = ref(false)
 
-// 搜索
 const search = ref('')
 const searchInput = ref('')
 
-// 文档弹窗
 const docModalShow = ref(false)
 const docModalMode = ref<'view' | 'create'>('view')
 const docModalId = ref('')
 
-// 创建索引弹窗
 const createIndexShow = ref(false)
 const createIndexName = ref('')
 const createIndexLoading = ref(false)
 
-// 健康状态颜色
 const healthColorMap: Record<string, 'success' | 'warning' | 'error' | 'default'> = {
   green: 'success',
   yellow: 'warning',
   red: 'error',
 }
 
-// 加载服务器列表
-const loadServers = () => {
-  serverLoading.value = true
-  useRequest(database.serverList(1, 10000, props.type))
-    .onSuccess(({ data }: { data: any }) => {
-      serverOptions.value = (data.items || []).map((s: any) => ({
-        label: `${s.name} (${s.host}:${s.port})`,
-        value: s.id,
-      }))
-      if (serverOptions.value.length > 0 && !selectedServer.value) {
-        selectedServer.value = serverOptions.value[0].value
-      }
-    })
-    .onComplete(() => {
-      serverLoading.value = false
-    })
-}
+// 只采纳最后一次请求的结果
+let indicesSeq = 0
 
-// 加载索引列表
 const loadIndices = () => {
   if (!selectedServer.value) return
+  const current = ++indicesSeq
   indicesLoading.value = true
   useRequest(database.esIndices(selectedServer.value))
     .onSuccess(({ data }: { data: any }) => {
+      if (current !== indicesSeq) return
       indices.value = data || []
     })
     .onComplete(() => {
-      indicesLoading.value = false
+      if (current === indicesSeq) indicesLoading.value = false
     })
 }
 
-// 切换服务器时加载索引
+// 先清空，避免读取失败时残留上一台的索引
 watch(selectedServer, () => {
   selectedIndex.value = ''
+  indices.value = []
   loadIndices()
 })
 
-// 索引列表列
 const indexColumns: any = [
   {
     title: $gettext('Index Name'),
@@ -153,7 +138,6 @@ const indexColumns: any = [
   },
 ]
 
-// 文档列表列
 const docColumns: any = [
   {
     title: 'ID',
@@ -207,7 +191,6 @@ const docColumns: any = [
   },
 ]
 
-// 文档分页
 const { loading, data, page, pageSize, refresh, pagination } = usePagedTable(
   (page, pageSize) =>
     database.esData(selectedServer.value || 0, selectedIndex.value, page, pageSize, search.value),
@@ -217,7 +200,6 @@ const { loading, data, page, pageSize, refresh, pagination } = usePagedTable(
   },
 )
 
-// 选中索引时加载文档
 watch(selectedIndex, (val) => {
   if (val) {
     search.value = ''
@@ -248,7 +230,7 @@ const handleDeleteDoc = async (id: string) => {
 }
 
 const handleCreateIndex = async () => {
-  // 输入框回车绕过了按钮的加载态，请求中不再重复提交
+  // 回车提交不经过按钮的加载态，需自行防重
   if (createIndexLoading.value || !selectedServer.value || !createIndexName.value) return
   createIndexLoading.value = true
   try {
@@ -268,11 +250,14 @@ const openCreateDoc = () => {
   docModalShow.value = true
 }
 
-onMounted(() => {
-  loadServers()
-})
-
-useBus('database-server:refresh', loadServers)
+// 须在 watch(selectedServer) 之后注册
+watch(
+  serverOptions,
+  (options) => {
+    if (options.length > 0 && !selectedServer.value) selectedServer.value = options[0]!.value
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -282,7 +267,6 @@ useBus('database-server:refresh', loadServers)
         <n-select
           v-model:value="selectedServer"
           :options="serverOptions"
-          :loading="serverLoading"
           :placeholder="$gettext('Select Server')"
           class="md:!w-62.5"
         />
@@ -312,7 +296,6 @@ useBus('database-server:refresh', loadServers)
       </n-flex>
     </n-flex>
 
-    <!-- 索引列表 -->
     <n-data-table
       v-if="!selectedIndex"
       striped
@@ -323,7 +306,6 @@ useBus('database-server:refresh', loadServers)
       :row-key="(row: any) => row.name"
     />
 
-    <!-- 文档列表 -->
     <template v-else>
       <n-tag type="info">{{ $gettext('Index') }}: {{ selectedIndex }}</n-tag>
       <n-data-table
@@ -341,7 +323,6 @@ useBus('database-server:refresh', loadServers)
     </template>
   </n-flex>
 
-  <!-- 文档弹窗 -->
   <elasticsearch-doc-modal
     v-model:show="docModalShow"
     :server-id="selectedServer || 0"
@@ -351,7 +332,6 @@ useBus('database-server:refresh', loadServers)
     @saved="refresh"
   />
 
-  <!-- 创建索引弹窗 -->
   <app-modal size="sm" v-model:show="createIndexShow" :title="$gettext('Create Index')">
     <n-form>
       <n-form-item :label="$gettext('Index Name')">

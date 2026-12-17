@@ -21,12 +21,17 @@ func TestCronCreatePathBackupNames(t *testing.T) {
 		Type:    "backup",
 		SubType: "path",
 		Time:    "0 2 * * *",
-		Targets: []string{"/opt/blog/data", "/opt/shop/data"},
 		Keep:    3,
 	}
 
-	// 多个目录得到同一个备份名称时拒绝创建：repo 没有桩，被调到就会 panic
 	usecase := biz.NewCronUsecase(&mocks.CronRepo{}, gotext.NewLocale("", "en"), slog.New(slog.DiscardHandler))
+	req.Targets = []string{"/data"}
+	req.BackupName = "{parent}"
+	check.ErrorContains(t, usecase.Create(t.Context(), req), "must not be empty")
+	req.Targets = []string{"/opt/blog/data", "/opt/shop/data"}
+	req.BackupName = "{parent}/{name}"
+	check.ErrorContains(t, usecase.Create(t.Context(), req), "contain a slash")
+	req.BackupName = ""
 	check.ErrorContains(t, usecase.Create(t.Context(), req), "backup name data")
 
 	var created *biz.Cron

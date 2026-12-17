@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import copy2clipboard from '@vavt/copy2clipboard'
-import { NButton, NFlex, NInput, NInputGroup, NTag } from 'naive-ui'
+import { NButton, NFlex, NInput, NInputGroup, NPopover, NTag, NTooltip } from 'naive-ui'
 import { useGettext } from 'vue3-gettext'
 
 import database from '@/api/panel/database'
@@ -9,11 +9,8 @@ import { useBus } from '@/components/system/composables/useBus'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
 import { formatDateTime } from '@/utils'
+import { databaseFeatures } from '@/utils/database'
 import UpdateUserModal from '@/views/database/UpdateUserModal.vue'
-
-const props = defineProps<{
-  type?: string
-}>()
 
 const { $gettext } = useGettext()
 const { confirmDelete } = useConfirm()
@@ -50,6 +47,7 @@ const columns: any = [
             {
               type: 'primary',
               ghost: true,
+              disabled: !row.password,
               onClick: () => {
                 copy2clipboard(row.password).then(() => {
                   window.$message.success($gettext('Copied successfully'))
@@ -67,6 +65,7 @@ const columns: any = [
     key: 'host',
     width: 150,
     render(row: any) {
+      if (!databaseFeatures(row.server.type).host) return '-'
       return h(NTag, null, {
         default: () => row.host || $gettext('None'),
       })
@@ -85,13 +84,53 @@ const columns: any = [
     key: 'privileges',
     width: 200,
     render(row: any) {
+      if (row.error) {
+        return h(NTooltip, null, {
+          trigger: () => h(NTag, { type: 'warning' }, { default: () => $gettext('Read failed') }),
+          default: () => row.error,
+        })
+      }
+      if (row.missing) {
+        return h(NTooltip, null, {
+          trigger: () => h(NTag, { type: 'error' }, { default: () => $gettext('Not found') }),
+          default: () => $gettext('This account no longer exists in the database'),
+        })
+      }
       return h(NFlex, null, {
-        default: () =>
-          row.privileges.map((privilege: string) =>
-            h(NTag, null, {
-              default: () => privilege,
-            }),
+        default: () => [
+          ...row.privileges.map((name: string) => h(NTag, null, { default: () => name })),
+          ...row.owned.map((name: string) =>
+            h(NTag, { type: 'info' }, { default: () => $gettext('Owner') + ': ' + name }),
           ),
+          row.others.length > 0 &&
+            h(
+              NPopover,
+              {
+                trigger: 'hover',
+                scrollable: true,
+                style: 'max-height: 280px; max-width: min(480px, calc(100vw - 24px))',
+              },
+              {
+                trigger: () =>
+                  h(NTag, { class: 'cursor-default' }, { default: () => `+${row.others.length}` }),
+                header: () =>
+                  h('div', { class: 'flex flex-col gap-1' }, [
+                    h('span', $gettext('Others')),
+                    h(
+                      'span',
+                      { class: 'text-12px text-text-tertiary' },
+                      $gettext('Shown as reported by the database and not managed by the panel'),
+                    ),
+                  ]),
+                default: () =>
+                  h(
+                    'div',
+                    { class: 'flex flex-col gap-1' },
+                    row.others.map((line: string) => h('span', { class: 'text-13px' }, line)),
+                  ),
+              },
+            ),
+        ],
       })
     },
   },
@@ -115,18 +154,6 @@ const columns: any = [
     },
   },
   {
-    title: $gettext('Status'),
-    key: 'status',
-    width: 100,
-    render(row: any) {
-      return h(
-        NTag,
-        { type: row.status === 'valid' ? 'success' : 'error' },
-        { default: () => (row.status === 'valid' ? $gettext('Valid') : $gettext('Invalid')) },
-      )
-    },
-  },
-  {
     title: $gettext('Update Date'),
     key: 'updated_at',
     width: 200,
@@ -147,6 +174,8 @@ const columns: any = [
           {
             size: 'small',
             type: 'primary',
+            // 引擎中已不存在的账号只能删除记录
+            disabled: row.missing,
             onClick: () => {
               updateID.value = row.id
               updateModal.value = true
@@ -175,7 +204,7 @@ const columns: any = [
 ]
 
 const { loading, data, page, pageSize, refresh, pagination } = usePagedTable((page, pageSize) =>
-  database.userList(page, pageSize, props.type),
+  database.userList(page, pageSize),
 )
 
 const handleDelete = async (id: number) => {
@@ -208,7 +237,7 @@ useBus('database-user:refresh', refresh)
     :loading="loading"
     :columns="columns"
     :data="data"
-    :row-key="(row: any) => row.name"
+    :row-key="(row: any) => row.id"
     v-model:page="page"
     v-model:pageSize="pageSize"
     :pagination="pagination"

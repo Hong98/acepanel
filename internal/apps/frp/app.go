@@ -102,14 +102,9 @@ func (s *App) GetUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userInfo := UserInfo{}
-
-	// 解析 User 和 Group
-	if matches := userCaptureRegex.FindStringSubmatch(content); len(matches) > 1 {
-		userInfo.User = matches[1]
-	}
-	if matches := groupCaptureRegex.FindStringSubmatch(content); len(matches) > 1 {
-		userInfo.Group = matches[1]
+	userInfo := UserInfo{
+		User:  unitFile.GetIn(content, "Service", "User"),
+		Group: unitFile.GetIn(content, "Service", "Group"),
 	}
 
 	s.log.Info(s.t.Get("app config viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("service", req.Name), slog.String("path", servicePath))
@@ -131,27 +126,8 @@ func (s *App) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 检查 User 和 Group 是否存在
-	hasUser := userRegex.MatchString(content)
-	hasGroup := groupRegex.MatchString(content)
-
-	// 替换或添加 User 和 Group 配置
-	switch {
-	case hasUser && hasGroup:
-		// 两者都存在，分别替换
-		content = userRegex.ReplaceAllString(content, "User="+req.User)
-		content = groupRegex.ReplaceAllString(content, "Group="+req.Group)
-	case hasUser:
-		// 只有 User，替换 User 并添加 Group
-		content = userRegex.ReplaceAllString(content, fmt.Sprintf("User=%s\nGroup=%s", req.User, req.Group))
-	case hasGroup:
-		// 只有 Group，添加 User 并替换 Group
-		content = serviceRegex.ReplaceAllString(content, "[Service]\nUser="+req.User)
-		content = groupRegex.ReplaceAllString(content, "Group="+req.Group)
-	default:
-		// 两者都不存在，在 [Service] 后添加两者
-		content = serviceRegex.ReplaceAllString(content, fmt.Sprintf("[Service]\nUser=%s\nGroup=%s", req.User, req.Group))
-	}
+	content = unitFile.SetIn(content, "Service", "User", req.User)
+	content = unitFile.SetIn(content, "Service", "Group", req.Group)
 
 	if err = io.Write(servicePath, content, 0644); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
@@ -172,7 +148,6 @@ func (s *App) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, nil)
 }
 
-// GetServer 获取 frps 可视化参数
 func (s *App) GetServer(w http.ResponseWriter, r *http.Request) {
 	path := s.confPath("frps")
 	config, err := io.Read(path)
@@ -189,7 +164,6 @@ func (s *App) GetServer(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, tune)
 }
 
-// UpdateServer 更新 frps 可视化参数
 func (s *App) UpdateServer(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[ServerTune](r)
 	if err != nil {
@@ -204,22 +178,9 @@ func (s *App) UpdateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err = io.Write(path, confval.WriteTOML(config, s.serverFields(req)), 0644); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	if err = systemctl.Restart(r.Context(), "frps"); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("app config tune saved"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("service", "frps"), slog.String("path", path), slog.String("bind_port", req.BindPort), slog.String("vhost_http_port", req.VhostHTTPPort), slog.String("vhost_https_port", req.VhostHTTPSPort))
-
-	service.Success(w, nil)
+	common.WriteTune(w, r, s.log, s.t, "frp", path, confval.WriteTOML(config, s.serverFields(req)), 0644, common.Restart("frps"), slog.String("service", "frps"), slog.String("bind_port", req.BindPort), slog.String("vhost_http_port", req.VhostHTTPPort), slog.String("vhost_https_port", req.VhostHTTPSPort))
 }
 
-// GetClient 获取 frpc 可视化公共参数
 func (s *App) GetClient(w http.ResponseWriter, r *http.Request) {
 	path := s.confPath("frpc")
 	config, err := io.Read(path)
@@ -236,7 +197,6 @@ func (s *App) GetClient(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, tune)
 }
 
-// UpdateClient 更新 frpc 可视化公共参数
 func (s *App) UpdateClient(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[ClientTune](r)
 	if err != nil {
@@ -251,238 +211,85 @@ func (s *App) UpdateClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err = io.Write(path, confval.WriteTOML(config, s.clientFields(req)), 0644); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	if err = systemctl.Restart(r.Context(), "frpc"); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("app config tune saved"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("service", "frpc"), slog.String("path", path), slog.String("server_addr", req.ServerAddr), slog.String("server_port", req.ServerPort))
-
-	service.Success(w, nil)
+	common.WriteTune(w, r, s.log, s.t, "frp", path, confval.WriteTOML(config, s.clientFields(req)), 0644, common.Restart("frpc"), slog.String("service", "frpc"), slog.String("server_addr", req.ServerAddr), slog.String("server_port", req.ServerPort))
 }
 
-// Proxies 代理列表
+func (s *App) proxyKind() itemKind[Proxy] {
+	return itemKind[Proxy]{
+		prefix: proxyPrefix,
+		name:   func(proxy *Proxy) string { return proxy.Name },
+		wrap:   func(proxy Proxy) ConfD { return ConfD{Proxies: []Proxy{proxy}} },
+		pick:   func(confD ConfD) []Proxy { return confD.Proxies },
+		attrs: func(proxy *Proxy) []any {
+			return []any{slog.String("proxy_type", proxy.Type), slog.String("local_ip", proxy.LocalIP), slog.Int("local_port", proxy.LocalPort), slog.Int("remote_port", proxy.RemotePort), slog.Any("custom_domains", proxy.CustomDomains), slog.String("subdomain", proxy.Subdomain), slog.Bool("enabled", lo.FromPtrOr(proxy.Enabled, true))}
+		},
+		listViewed: s.t.Get("frp proxy list viewed"),
+		viewed:     s.t.Get("frp proxy viewed"),
+		exists:     s.t.Get("proxy %s already exists"),
+		notFound:   s.t.Get("proxy %s does not exist"),
+		created:    s.t.Get("frp proxy created"),
+		updated:    s.t.Get("frp proxy updated"),
+		deleted:    s.t.Get("frp proxy deleted"),
+	}
+}
+
+func (s *App) visitorKind() itemKind[Visitor] {
+	return itemKind[Visitor]{
+		prefix: visitorPrefix,
+		name:   func(visitor *Visitor) string { return visitor.Name },
+		wrap:   func(visitor Visitor) ConfD { return ConfD{Visitors: []Visitor{visitor}} },
+		pick:   func(confD ConfD) []Visitor { return confD.Visitors },
+		attrs: func(visitor *Visitor) []any {
+			return []any{slog.String("visitor_type", visitor.Type), slog.String("server_name", visitor.ServerName), slog.String("bind_addr", visitor.BindAddr), slog.Int("bind_port", visitor.BindPort), slog.Bool("enabled", lo.FromPtrOr(visitor.Enabled, true))}
+		},
+		listViewed: s.t.Get("frp visitor list viewed"),
+		viewed:     s.t.Get("frp visitor viewed"),
+		exists:     s.t.Get("visitor %s already exists"),
+		notFound:   s.t.Get("visitor %s does not exist"),
+		created:    s.t.Get("frp visitor created"),
+		updated:    s.t.Get("frp visitor updated"),
+		deleted:    s.t.Get("frp visitor deleted"),
+	}
+}
+
 func (s *App) Proxies(w http.ResponseWriter, r *http.Request) {
-	confD, err := s.listConfD()
-	if err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	paged, total := service.Paginate(r, confD.Proxies)
-
-	s.log.Info(s.t.Get("frp proxy list viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"))
-
-	service.Success(w, chix.M{
-		"total": total,
-		"items": paged,
-	})
+	listItems(s, s.proxyKind(), w, r)
 }
 
-// CreateProxy 新增代理
 func (s *App) CreateProxy(w http.ResponseWriter, r *http.Request) {
-	req, err := service.Bind[Proxy](r)
-	if err != nil {
-		service.Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	if io.Exists(s.itemPath(proxyPrefix, req.Name)) {
-		service.Error(w, http.StatusUnprocessableEntity, s.t.Get("proxy %s already exists", req.Name))
-		return
-	}
-
-	if err = s.save(r.Context(), proxyPrefix, req.Name, ConfD{Proxies: []Proxy{*req}}); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("frp proxy created"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("name", req.Name), slog.String("proxy_type", req.Type), slog.String("local_ip", req.LocalIP), slog.Int("local_port", req.LocalPort), slog.Int("remote_port", req.RemotePort), slog.Any("custom_domains", req.CustomDomains), slog.String("subdomain", req.Subdomain))
-
-	service.Success(w, nil)
+	saveItem(s, s.proxyKind(), true, w, r)
 }
 
-// GetProxy 获取单个代理
 func (s *App) GetProxy(w http.ResponseWriter, r *http.Request) {
-	req, err := service.Bind[ItemName](r)
-	if err != nil {
-		service.Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	path := s.itemPath(proxyPrefix, req.Name)
-	confD, err := s.readConfD(path)
-	if err != nil || len(confD.Proxies) == 0 {
-		service.Error(w, http.StatusUnprocessableEntity, s.t.Get("proxy %s does not exist", req.Name))
-		return
-	}
-
-	s.log.Info(s.t.Get("frp proxy viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("name", req.Name), slog.String("path", path))
-
-	service.Success(w, confD.Proxies[0])
+	getItem(s, s.proxyKind(), w, r)
 }
 
-// UpdateProxy 更新代理
 func (s *App) UpdateProxy(w http.ResponseWriter, r *http.Request) {
-	req, err := service.Bind[Proxy](r)
-	if err != nil {
-		service.Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	if !io.Exists(s.itemPath(proxyPrefix, req.Name)) {
-		service.Error(w, http.StatusUnprocessableEntity, s.t.Get("proxy %s does not exist", req.Name))
-		return
-	}
-
-	if err = s.save(r.Context(), proxyPrefix, req.Name, ConfD{Proxies: []Proxy{*req}}); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("frp proxy updated"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("name", req.Name), slog.String("proxy_type", req.Type), slog.String("local_ip", req.LocalIP), slog.Int("local_port", req.LocalPort), slog.Int("remote_port", req.RemotePort), slog.Any("custom_domains", req.CustomDomains), slog.Bool("enabled", lo.FromPtrOr(req.Enabled, true)))
-
-	service.Success(w, nil)
+	saveItem(s, s.proxyKind(), false, w, r)
 }
 
-// DeleteProxy 删除代理
 func (s *App) DeleteProxy(w http.ResponseWriter, r *http.Request) {
-	req, err := service.Bind[ItemName](r)
-	if err != nil {
-		service.Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	// 配置已删除，重启不跟随请求取消，否则代理仍在运行的 frpc 里生效
-	ctx := context.WithoutCancel(r.Context())
-	path := s.itemPath(proxyPrefix, req.Name)
-	if err = io.Remove(path); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	if err = systemctl.Restart(ctx, "frpc"); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Warn(s.t.Get("frp proxy deleted"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("name", req.Name), slog.String("path", path))
-
-	service.Success(w, nil)
+	deleteItem(s, s.proxyKind(), w, r)
 }
 
-// Visitors 访问者列表
 func (s *App) Visitors(w http.ResponseWriter, r *http.Request) {
-	confD, err := s.listConfD()
-	if err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	paged, total := service.Paginate(r, confD.Visitors)
-
-	s.log.Info(s.t.Get("frp visitor list viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"))
-
-	service.Success(w, chix.M{
-		"total": total,
-		"items": paged,
-	})
+	listItems(s, s.visitorKind(), w, r)
 }
 
-// CreateVisitor 新增访问者
 func (s *App) CreateVisitor(w http.ResponseWriter, r *http.Request) {
-	req, err := service.Bind[Visitor](r)
-	if err != nil {
-		service.Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	if io.Exists(s.itemPath(visitorPrefix, req.Name)) {
-		service.Error(w, http.StatusUnprocessableEntity, s.t.Get("visitor %s already exists", req.Name))
-		return
-	}
-
-	if err = s.save(r.Context(), visitorPrefix, req.Name, ConfD{Visitors: []Visitor{*req}}); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("frp visitor created"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("name", req.Name), slog.String("visitor_type", req.Type), slog.String("server_name", req.ServerName), slog.String("bind_addr", req.BindAddr), slog.Int("bind_port", req.BindPort))
-
-	service.Success(w, nil)
+	saveItem(s, s.visitorKind(), true, w, r)
 }
 
-// GetVisitor 获取单个访问者
 func (s *App) GetVisitor(w http.ResponseWriter, r *http.Request) {
-	req, err := service.Bind[ItemName](r)
-	if err != nil {
-		service.Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	path := s.itemPath(visitorPrefix, req.Name)
-	confD, err := s.readConfD(path)
-	if err != nil || len(confD.Visitors) == 0 {
-		service.Error(w, http.StatusUnprocessableEntity, s.t.Get("visitor %s does not exist", req.Name))
-		return
-	}
-
-	s.log.Info(s.t.Get("frp visitor viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("name", req.Name), slog.String("path", path))
-
-	service.Success(w, confD.Visitors[0])
+	getItem(s, s.visitorKind(), w, r)
 }
 
-// UpdateVisitor 更新访问者
 func (s *App) UpdateVisitor(w http.ResponseWriter, r *http.Request) {
-	req, err := service.Bind[Visitor](r)
-	if err != nil {
-		service.Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	if !io.Exists(s.itemPath(visitorPrefix, req.Name)) {
-		service.Error(w, http.StatusUnprocessableEntity, s.t.Get("visitor %s does not exist", req.Name))
-		return
-	}
-
-	if err = s.save(r.Context(), visitorPrefix, req.Name, ConfD{Visitors: []Visitor{*req}}); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("frp visitor updated"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("name", req.Name), slog.String("visitor_type", req.Type), slog.String("server_name", req.ServerName), slog.String("bind_addr", req.BindAddr), slog.Int("bind_port", req.BindPort), slog.Bool("enabled", lo.FromPtrOr(req.Enabled, true)))
-
-	service.Success(w, nil)
+	saveItem(s, s.visitorKind(), false, w, r)
 }
 
-// DeleteVisitor 删除访问者
 func (s *App) DeleteVisitor(w http.ResponseWriter, r *http.Request) {
-	req, err := service.Bind[ItemName](r)
-	if err != nil {
-		service.Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	ctx := context.WithoutCancel(r.Context())
-	path := s.itemPath(visitorPrefix, req.Name)
-	if err = io.Remove(path); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	if err = systemctl.Restart(ctx, "frpc"); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Warn(s.t.Get("frp visitor deleted"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("name", req.Name), slog.String("path", path))
-
-	service.Success(w, nil)
+	deleteItem(s, s.visitorKind(), w, r)
 }
 
 func (s *App) save(ctx context.Context, prefix, name string, confD ConfD) error {
@@ -490,5 +297,107 @@ func (s *App) save(ctx context.Context, prefix, name string, confD ConfD) error 
 		return err
 	}
 
-	return systemctl.Restart(ctx, "frpc")
+	return systemctl.Restart(context.WithoutCancel(ctx), "frpc")
+}
+
+// itemKind 描述 conf.d 中的一类条目
+type itemKind[T any] struct {
+	prefix string
+	name   func(*T) string
+	wrap   func(T) ConfD
+	pick   func(ConfD) []T
+	// attrs 新增与更新日志里的业务字段
+	attrs func(*T) []any
+
+	// 以下为未填参数的翻译模板
+	listViewed, viewed        string
+	exists, notFound          string
+	created, updated, deleted string
+}
+
+func listItems[T any](s *App, k itemKind[T], w http.ResponseWriter, r *http.Request) {
+	confD, err := s.listConfD()
+	if err != nil {
+		service.Error(w, http.StatusInternalServerError, "%v", err)
+		return
+	}
+
+	paged, total := service.Paginate(r, k.pick(confD))
+
+	s.log.Info(k.listViewed, slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"))
+
+	service.Success(w, chix.M{
+		"total": total,
+		"items": paged,
+	})
+}
+
+func getItem[T any](s *App, k itemKind[T], w http.ResponseWriter, r *http.Request) {
+	req, err := service.Bind[ItemName](r)
+	if err != nil {
+		service.Error(w, http.StatusUnprocessableEntity, "%v", err)
+		return
+	}
+
+	path := s.itemPath(k.prefix, req.Name)
+	confD, err := s.readConfD(path)
+	items := k.pick(confD)
+	if err != nil || len(items) == 0 {
+		service.Error(w, http.StatusUnprocessableEntity, k.notFound, req.Name)
+		return
+	}
+
+	s.log.Info(k.viewed, slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("name", req.Name), slog.String("path", path))
+
+	service.Success(w, items[0])
+}
+
+// saveItem 新增时条目不能已存在，更新时必须已存在
+func saveItem[T any](s *App, k itemKind[T], create bool, w http.ResponseWriter, r *http.Request) {
+	req, err := service.Bind[T](r)
+	if err != nil {
+		service.Error(w, http.StatusUnprocessableEntity, "%v", err)
+		return
+	}
+
+	name := k.name(req)
+	if io.Exists(s.itemPath(k.prefix, name)) == create {
+		service.Error(w, http.StatusUnprocessableEntity, lo.Ternary(create, k.exists, k.notFound), name)
+		return
+	}
+
+	if err = s.save(r.Context(), k.prefix, name, k.wrap(*req)); err != nil {
+		service.Error(w, http.StatusInternalServerError, "%v", err)
+		return
+	}
+
+	attrs := []any{slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("name", name)}
+	s.log.Info(lo.Ternary(create, k.created, k.updated), append(attrs, k.attrs(req)...)...)
+
+	service.Success(w, nil)
+}
+
+func deleteItem[T any](s *App, k itemKind[T], w http.ResponseWriter, r *http.Request) {
+	req, err := service.Bind[ItemName](r)
+	if err != nil {
+		service.Error(w, http.StatusUnprocessableEntity, "%v", err)
+		return
+	}
+
+	// 配置删除后的重启不随请求取消
+	ctx := context.WithoutCancel(r.Context())
+	path := s.itemPath(k.prefix, req.Name)
+	if err = io.Remove(path); err != nil {
+		service.Error(w, http.StatusInternalServerError, "%v", err)
+		return
+	}
+
+	if err = systemctl.Restart(ctx, "frpc"); err != nil {
+		service.Error(w, http.StatusInternalServerError, "%v", err)
+		return
+	}
+
+	s.log.Warn(k.deleted, slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "frp"), slog.String("name", req.Name), slog.String("path", path))
+
+	service.Success(w, nil)
 }

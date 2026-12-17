@@ -4,9 +4,10 @@ import { useGettext } from 'vue3-gettext'
 
 import container from '@/api/panel/container'
 import AppButton from '@/components/system/AppButton.vue'
+import { useBulkDelete } from '@/components/system/composables/useBulkDelete'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
-import { formatDateTime } from '@/utils'
+import { dirname, formatDateTime } from '@/utils'
 
 import { useImagePull } from './composables/useImagePull'
 import ImagePullProgress from './ImagePullProgress.vue'
@@ -29,7 +30,7 @@ const exportModal = ref(false)
 const exportModel = ref({ id: '', name: '', path: '' })
 const importModal = ref(false)
 const importPath = ref('')
-// 导出选保存目录，导入选归档文件，共用一个路径选择器
+// 导出与导入共用，导出选目录、导入选文件
 const showPathSelector = ref(false)
 const selectorPath = ref('/')
 const selectorDir = ref(true)
@@ -123,14 +124,11 @@ const handlePrune = async () => {
   window.$message.success($gettext('Cleanup successful'))
 }
 
-const handleBulkDelete = async () => {
-  const promises = selectedRowKeys.value.map((id: any) => container.imageRemove(id))
-  await Promise.all(promises)
-
-  selectedRowKeys.value = []
-  refresh()
-  window.$message.success($gettext('Deleted successfully'))
-}
+const handleBulkDelete = useBulkDelete(
+  selectedRowKeys,
+  (id: string) => container.imageRemove(id),
+  refresh,
+)
 
 const openExport = (row: any) => {
   exportModel.value = { id: row.id, name: row.repo_tags.join(', ') || row.id, path: '' }
@@ -161,10 +159,9 @@ const handleImport = async () => {
 }
 
 const handleSelectPath = (dir: boolean) => {
-  const current = dir ? exportModel.value.path : importPath.value
   selectorDir.value = dir
-  // 选择器从目录打开，已填的文件路径取其所在目录
-  selectorPath.value = (dir ? current : current.slice(0, current.lastIndexOf('/'))) || '/'
+  // 选择器只能从目录打开
+  selectorPath.value = dir ? exportModel.value.path || '/' : dirname(importPath.value)
   showPathSelector.value = true
 }
 
@@ -183,7 +180,7 @@ const { isPulling, pullProgress, pullStatus, pullError, totalProgress, start, ca
     window.$message.success($gettext('Pull successful'))
   })
 
-// 取消拉取：出错后回到表单以便修改重试，拉取中则直接关窗
+// 出错时回到表单以便修改重试
 const cancelPull = () => {
   if (!pullError.value) {
     pullModal.value = false
@@ -191,7 +188,6 @@ const cancelPull = () => {
   reset()
 }
 
-// 拉取镜像
 const handlePull = () => {
   if (!pullModel.value.name) {
     window.$message.warning($gettext('Please enter image name'))
@@ -221,7 +217,6 @@ const handlePull = () => {
   )
 }
 
-// 监听弹窗打开，重置状态
 watch(pullModal, (val) => {
   if (val) {
     reset()
@@ -282,7 +277,6 @@ watch(pullModal, (val) => {
       @retry="handlePull"
     />
 
-    <!-- 拉取表单 -->
     <template v-else>
       <n-form :model="pullModel">
         <n-form-item path="name" :label="$gettext('Image Name')">

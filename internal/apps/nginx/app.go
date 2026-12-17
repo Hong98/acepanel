@@ -97,7 +97,8 @@ func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 		service.Error(w, http.StatusInternalServerError, s.t.Get("failed to get nginx workers: %v", err))
 		return
 	}
-	mem := tools.FormatBytes(cast.ToFloat64(out))
+	// ps 的 RSS 列单位是 KB
+	mem := tools.FormatBytes(cast.ToFloat64(out) * 1024)
 	data = append(data, types.NV{
 		Name:  s.t.Get("Memory"),
 		Value: mem,
@@ -146,7 +147,6 @@ func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, data)
 }
 
-// GetConfigTune 获取 Nginx 配置调整参数
 func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	confPath := configPath()
 	config, err := io.Read(confPath)
@@ -163,7 +163,6 @@ func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, tune)
 }
 
-// UpdateConfigTune 更新 Nginx 配置调整参数
 func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[ConfigTune](r)
 	if err != nil {
@@ -180,27 +179,15 @@ func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 
 	config = confval.Nginx.Write(config, s.tuneFields(req))
 
-	if err = io.Write(confPath, config, 0600); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-	if req.Reuseport != webserverNginx.DefaultSiteReuseport() {
-		if err = webserverNginx.SetDefaultSiteReuseport(req.Reuseport); err != nil {
-			service.Error(w, http.StatusInternalServerError, "%v", err)
-			return
+	apply := func(ctx context.Context) error {
+		if req.Reuseport != webserverNginx.DefaultSiteReuseport() {
+			if err := webserverNginx.SetDefaultSiteReuseport(req.Reuseport); err != nil {
+				return err
+			}
 		}
+		return s.Reload(ctx)
 	}
-
-	if err = s.Reload(r.Context()); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("app config tune saved"),
-		slog.String("type", biz.OperationTypeApp),
-		slog.Uint64("operator_id", biz.OperatorID(r.Context())),
-		slog.String("app", s.slug),
-		slog.String("path", confPath),
+	common.WriteTune(w, r, s.log, s.t, s.slug, confPath, config, 0600, apply,
 		slog.String("worker_processes", req.WorkerProcesses),
 		slog.String("worker_connections", req.WorkerConnections),
 		slog.String("keepalive_timeout", req.KeepaliveTimeout),
@@ -210,13 +197,10 @@ func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 		slog.String("brotli", req.Brotli),
 		slog.String("zstd", req.Zstd),
 	)
-
-	service.Success(w, nil)
 }
 
 func (s *App) tuneFields(t *ConfigTune) []confval.Field {
 	return []confval.Field{
-		// 常规设置
 		{Key: "worker_processes", Value: &t.WorkerProcesses},
 		{Key: "worker_connections", Value: &t.WorkerConnections},
 		{Key: "keepalive_timeout", Value: &t.KeepaliveTimeout},
@@ -225,20 +209,17 @@ func (s *App) tuneFields(t *ConfigTune) []confval.Field {
 		{Key: "client_header_buffer_size", Value: &t.ClientHeaderBufferSize},
 		{Key: "server_names_hash_bucket_size", Value: &t.ServerNamesHashBucketSize},
 		{Key: "server_tokens", Value: &t.ServerTokens},
-		// Gzip 压缩
 		{Key: "gzip", Value: &t.Gzip},
 		{Key: "gzip_min_length", Value: &t.GzipMinLength},
 		{Key: "gzip_comp_level", Value: &t.GzipCompLevel},
 		{Key: "gzip_types", Value: &t.GzipTypes},
 		{Key: "gzip_vary", Value: &t.GzipVary},
 		{Key: "gzip_proxied", Value: &t.GzipProxied},
-		// Brotli 压缩
 		{Key: "brotli", Value: &t.Brotli},
 		{Key: "brotli_min_length", Value: &t.BrotliMinLength},
 		{Key: "brotli_comp_level", Value: &t.BrotliCompLevel},
 		{Key: "brotli_types", Value: &t.BrotliTypes},
 		{Key: "brotli_static", Value: &t.BrotliStatic},
-		// Zstd 压缩
 		{Key: "zstd", Value: &t.Zstd},
 		{Key: "zstd_min_length", Value: &t.ZstdMinLength},
 		{Key: "zstd_comp_level", Value: &t.ZstdCompLevel},

@@ -1,13 +1,15 @@
 package db
 
 import (
+	"cmp"
 	"context"
-	"database/sql"
-	"database/sql/driver"
-	"errors"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/samber/lo"
 	"resty.dev/v3"
 )
 
@@ -18,11 +20,10 @@ type ClickHouse struct {
 	password string
 }
 
-// NewClickHouse 创建 ClickHouse 连接（HTTP API）
 func NewClickHouse(ctx context.Context, username, password, address string) (*ClickHouse, error) {
 	client := resty.New()
 	client.SetBaseURL("http://" + address)
-	client.SetTimeout(10 * 1000 * 1000 * 1000) // 10s
+	client.SetTimeout(10 * 1000 * 1000 * 1000) // 10 秒
 
 	ch := &ClickHouse{
 		client:   client,
@@ -30,7 +31,6 @@ func NewClickHouse(ctx context.Context, username, password, address string) (*Cl
 		password: password,
 	}
 
-	// 测试连接
 	if _, err := ch.exec(ctx, "SELECT 1"); err != nil {
 		_ = client.Close()
 		return nil, fmt.Errorf("connect to clickhouse failed: %w", err)
@@ -43,25 +43,9 @@ func (r *ClickHouse) Close() {
 	_ = r.client.Close()
 }
 
-func (r *ClickHouse) Query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return nil, errors.New("clickhouse HTTP API does not support sql.Rows")
-}
-
-// QueryRow 返回 Scan 时报错的行：*sql.Row 只能由 database/sql 构造，借一个建连必失败的连接器产出
-func (r *ClickHouse) QueryRow(ctx context.Context, query string, args ...any) *sql.Row {
-	db := sql.OpenDB(noRowConnector{})
-	defer func(db *sql.DB) { _ = db.Close() }(db)
-	return db.QueryRowContext(ctx, query)
-}
-
-func (r *ClickHouse) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	_, err := r.exec(ctx, query)
-	return nil, err
-}
-
 func (r *ClickHouse) DatabaseCreate(ctx context.Context, name string) error {
 	name = strings.ReplaceAll(name, "`", "``")
-	_, err := r.exec(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s`", name))
+	_, err := r.exec(ctx, fmt.Sprintf("CREATE DATABASE `%s`", name))
 	return err
 }
 
@@ -71,116 +55,135 @@ func (r *ClickHouse) DatabaseDrop(ctx context.Context, name string) error {
 	return err
 }
 
-func (r *ClickHouse) DatabaseExists(ctx context.Context, name string) (bool, error) {
-	result, err := r.exec(ctx, fmt.Sprintf("SELECT count() FROM system.databases WHERE name = '%s'", name))
-	if err != nil {
-		return false, err
+func (r *ClickHouse) UserCreate(ctx context.Context, user User, password string) error {
+	name := strings.ReplaceAll(user.Name, "`", "``")
+	_, err := r.exec(ctx, fmt.Sprintf("CREATE USER `%s` IDENTIFIED BY %s", name, r.literal(password)))
+	return err
+}
+
+func (r *ClickHouse) UserDrop(ctx context.Context, user User) error {
+	name := strings.ReplaceAll(user.Name, "`", "``")
+	_, err := r.exec(ctx, fmt.Sprintf("DROP USER IF EXISTS `%s`", name))
+	return err
+}
+
+func (r *ClickHouse) UserPassword(ctx context.Context, user User, password string) error {
+	name := strings.ReplaceAll(user.Name, "`", "``")
+	_, err := r.exec(ctx, fmt.Sprintf("ALTER USER `%s` IDENTIFIED BY %s", name, r.literal(password)))
+	return err
+}
+
+// UserStates 返回各账号的现状，与 users 等长同序
+func (r *ClickHouse) UserStates(ctx context.Context, users []User) ([]UserState, error) {
+	states := make([]UserState, len(users))
+	if len(users) == 0 {
+		return states, nil
 	}
-	return strings.TrimSpace(result) != "0", nil
-}
+	names := strings.Join(lo.Uniq(lo.Map(users, func(user User, _ int) string { return r.literal(user.Name) })), ", ")
 
-func (r *ClickHouse) UserCreate(ctx context.Context, user, password string, host ...string) error {
-	user = strings.ReplaceAll(user, "`", "``")
-	_, err := r.exec(ctx, fmt.Sprintf("CREATE USER IF NOT EXISTS `%s` IDENTIFIED BY '%s'", user, password))
-	return err
-}
-
-func (r *ClickHouse) UserDrop(ctx context.Context, user string, host ...string) error {
-	user = strings.ReplaceAll(user, "`", "``")
-	_, err := r.exec(ctx, fmt.Sprintf("DROP USER IF EXISTS `%s`", user))
-	return err
-}
-
-func (r *ClickHouse) UserPassword(ctx context.Context, user, password string, host ...string) error {
-	user = strings.ReplaceAll(user, "`", "``")
-	_, err := r.exec(ctx, fmt.Sprintf("ALTER USER `%s` IDENTIFIED BY '%s'", user, password))
-	return err
-}
-
-func (r *ClickHouse) UserPrivileges(ctx context.Context, user string, host ...string) ([]string, error) {
-	user = strings.ReplaceAll(user, "`", "``")
-	result, err := r.exec(ctx, fmt.Sprintf("SHOW GRANTS FOR `%s`", user))
-	if err != nil {
+	var accounts []struct {
+		Name string `json:"name"`
+	}
+	if err := r.query(ctx, "SELECT name FROM system.users WHERE name IN ("+names+")", &accounts); err != nil {
+		return nil, err
+	}
+	// 各版本的列不同，取全部列按名字解码
+	var grants []clickhouseGrant
+	if err := r.query(ctx, "SELECT * FROM system.grants WHERE user_name IN ("+names+")", &grants); err != nil {
+		return nil, err
+	}
+	var roles []struct {
+		UserName string `json:"user_name"`
+		Role     string `json:"granted_role_name"`
+	}
+	if err := r.query(ctx, "SELECT user_name, granted_role_name FROM system.role_grants WHERE user_name IN ("+names+")", &roles); err != nil {
 		return nil, err
 	}
 
-	var databases []string
-	for line := range strings.SplitSeq(result, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		// 解析 GRANT ALL ON database.* TO user 格式
-		if idx := strings.Index(line, " ON "); idx != -1 {
-			rest := line[idx+4:]
-			if before, _, ok := strings.Cut(rest, "."); ok {
-				dbName := strings.Trim(before, "`")
-				if dbName != "" && dbName != "*" {
-					databases = append(databases, dbName)
-				}
-			}
-		}
+	existing := make(map[string]bool, len(accounts))
+	for _, account := range accounts {
+		existing[account.Name] = true
 	}
-
-	return databases, nil
+	rolesOf := make(map[string][]string)
+	for _, role := range roles {
+		rolesOf[role.UserName] = append(rolesOf[role.UserName], role.Role)
+	}
+	grantsOf := lo.GroupBy(grants, func(grant clickhouseGrant) string { return grant.UserName })
+	for i, user := range users {
+		granted, others := clickhouseUserState(grantsOf[user.Name], rolesOf[user.Name])
+		states[i] = UserState{Exists: existing[user.Name], Granted: granted, Others: others}
+	}
+	return states, nil
 }
 
-func (r *ClickHouse) PrivilegesGrant(ctx context.Context, user, database string, host ...string) error {
-	user = strings.ReplaceAll(user, "`", "``")
+func (r *ClickHouse) Grant(ctx context.Context, user User, database string) error {
+	name := strings.ReplaceAll(user.Name, "`", "``")
 	database = strings.ReplaceAll(database, "`", "``")
-	_, err := r.exec(ctx, fmt.Sprintf("GRANT ALL ON `%s`.* TO `%s`", database, user))
+	_, err := r.exec(ctx, fmt.Sprintf("GRANT ALL ON `%s`.* TO `%s`", database, name))
 	return err
 }
 
-func (r *ClickHouse) PrivilegesRevoke(ctx context.Context, user, database string, host ...string) error {
-	user = strings.ReplaceAll(user, "`", "``")
+func (r *ClickHouse) Revoke(ctx context.Context, user User, database string) error {
+	name := strings.ReplaceAll(user.Name, "`", "``")
 	database = strings.ReplaceAll(database, "`", "``")
-	_, err := r.exec(ctx, fmt.Sprintf("REVOKE ALL ON `%s`.* FROM `%s`", database, user))
+	_, err := r.exec(ctx, fmt.Sprintf("REVOKE ALL ON `%s`.* FROM `%s`", database, name))
 	return err
 }
 
+// Users 返回面板可管理的账号，不含只读存储中的账号
 func (r *ClickHouse) Users(ctx context.Context) ([]User, error) {
-	result, err := r.exec(ctx, "SELECT name FROM system.users FORMAT TabSeparated")
-	if err != nil {
+	var rows []struct {
+		Name string `json:"name"`
+	}
+	if err := r.query(ctx, "SELECT name FROM system.users WHERE storage NOT IN ('users_xml', 'users.xml', 'ldap')", &rows); err != nil {
 		return nil, err
 	}
 
-	var users []User
-	for line := range strings.SplitSeq(result, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		users = append(users, User{User: line})
+	users := make([]User, 0, len(rows))
+	for _, row := range rows {
+		users = append(users, User{Name: row.Name})
 	}
-
 	return users, nil
 }
 
 func (r *ClickHouse) Databases(ctx context.Context) ([]Database, error) {
-	result, err := r.exec(ctx, "SELECT name FROM system.databases WHERE name NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema') FORMAT TabSeparated")
-	if err != nil {
+	var rows []struct {
+		Name string `json:"name"`
+	}
+	if err := r.query(ctx, "SELECT name FROM system.databases WHERE name NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')", &rows); err != nil {
 		return nil, err
 	}
 
-	var databases []Database
-	for line := range strings.SplitSeq(result, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		databases = append(databases, Database{Name: line})
+	databases := make([]Database, 0, len(rows))
+	for _, row := range rows {
+		databases = append(databases, Database{Name: row.Name})
 	}
-
 	return databases, nil
+}
+
+// query 执行只读语句并把结果解码进 rows
+func (r *ClickHouse) query(ctx context.Context, query string, rows any) error {
+	// readonly=1 的账号不能用 SETTINGS 改输出格式
+	result, err := r.exec(ctx, query+" FORMAT JSON")
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(result), &struct {
+		Data any `json:"data"`
+	}{rows})
+}
+
+// literal 返回按反斜杠转义的字符串字面量
+func (r *ClickHouse) literal(value string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
 }
 
 // exec 通过 HTTP API 执行 SQL
 func (r *ClickHouse) exec(ctx context.Context, query string) (string, error) {
+	// 凭据走 Basic 认证，不进 URL
 	resp, err := r.client.R().
 		SetContext(ctx).
-		SetQueryParam("user", r.username).
-		SetQueryParam("password", r.password).
+		SetHeader("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(cmp.Or(r.username, "default")+":"+r.password))).
 		SetBody(query).
 		Post("/")
 	if err != nil {
@@ -192,12 +195,129 @@ func (r *ClickHouse) exec(ctx context.Context, query string) (string, error) {
 	return resp.String(), nil
 }
 
-type noRowConnector struct{}
-
-func (noRowConnector) Connect(context.Context) (driver.Conn, error) {
-	return nil, errors.New("clickhouse HTTP API does not support sql.Row")
+// clickhouseGrant system.grants 的一行，缺失列为零值
+type clickhouseGrant struct {
+	UserName        string  `json:"user_name"`
+	AccessType      string  `json:"access_type"`
+	AccessObject    string  `json:"access_object"`
+	Database        *string `json:"database"`
+	Table           *string `json:"table"`
+	Column          *string `json:"column"`
+	IsPartialRevoke uint8   `json:"is_partial_revoke"`
+	GrantOption     uint8   `json:"grant_option"`
+	IsWildcard      uint8   `json:"is_wildcard"`
 }
 
-func (noRowConnector) Driver() driver.Driver {
-	return nil
+// level 返回库级直授行所在的库
+func (g clickhouseGrant) level() (string, bool) {
+	if g.Database == nil || g.Table != nil || g.IsPartialRevoke == 1 || g.IsWildcard == 1 {
+		return "", false
+	}
+	return *g.Database, true
+}
+
+// target 返回 GRANT 语句中 ON 之后的授权对象
+func (g clickhouseGrant) target() string {
+	if g.AccessObject != "" {
+		return g.AccessObject
+	}
+	database, table := lo.FromPtrOr(g.Database, "*"), lo.FromPtrOr(g.Table, "*")
+	if g.IsWildcard == 1 {
+		if g.Table != nil {
+			table += "*"
+		} else {
+			database += "*"
+		}
+	}
+	return database + "." + table
+}
+
+// clickhouseUserState 分出面板授权的库与其余授权
+func clickhouseUserState(grants []clickhouseGrant, roles []string) (granted, others []string) {
+	global := make(map[string]bool)
+	levels := make(map[string]map[string]bool)
+	revoked := make(map[string]bool)
+	var databases []string
+	for _, grant := range grants {
+		if grant.IsPartialRevoke == 1 {
+			revoked[lo.FromPtr(grant.Database)] = true
+			continue
+		}
+		// 全局已有的权限不会在库级重复出现
+		if grant.Database == nil {
+			global[grant.AccessType] = true
+			continue
+		}
+		if database, ok := grant.level(); ok {
+			if levels[database] == nil {
+				levels[database] = make(map[string]bool)
+				databases = append(databases, database)
+			}
+			levels[database][grant.AccessType] = true
+		}
+	}
+	// 库级 ALL 读回的清单随版本变化，只认各版本共有的几项
+	for _, database := range databases {
+		has := func(types ...string) bool {
+			return lo.SomeBy(types, func(typ string) bool { return levels[database][typ] || global[typ] })
+		}
+		// TRUNCATE、OPTIMIZE 用于排除零星直授
+		if !revoked[database] && has("SELECT") && has("INSERT") && has("CREATE TABLE", "CREATE") && has("DROP TABLE", "DROP") && has("TRUNCATE") && has("OPTIMIZE") {
+			granted = append(granted, database)
+		}
+	}
+
+	// 其余授权按对象合并为 SHOW GRANTS 格式
+	type group struct {
+		revoke, grantOption bool
+		target              string
+	}
+	type privilege struct {
+		access  string
+		columns []string
+	}
+	var order []group
+	privileges := make(map[group][]privilege)
+	for _, grant := range grants {
+		if database, ok := grant.level(); ok && slices.Contains(granted, database) {
+			continue
+		}
+		key := group{revoke: grant.IsPartialRevoke == 1, grantOption: grant.GrantOption == 1, target: grant.target()}
+		list, ok := privileges[key]
+		if !ok {
+			order = append(order, key)
+		}
+		// 同一权限的各列行相邻，合并为一项
+		if last := len(list) - 1; grant.Column != nil && last >= 0 && list[last].access == grant.AccessType && list[last].columns != nil {
+			list[last].columns = append(list[last].columns, *grant.Column)
+			continue
+		}
+		item := privilege{access: grant.AccessType}
+		if grant.Column != nil {
+			item.columns = []string{*grant.Column}
+		}
+		privileges[key] = append(list, item)
+	}
+	for _, key := range order {
+		text := strings.Join(lo.Map(privileges[key], func(item privilege, _ int) string {
+			if item.columns == nil {
+				return item.access
+			}
+			return item.access + "(" + strings.Join(item.columns, ", ") + ")"
+		}), ", ") + " ON " + key.target
+		switch {
+		case key.revoke && key.grantOption:
+			text = "REVOKE GRANT OPTION FOR " + text
+		case key.revoke:
+			text = "REVOKE " + text
+		case key.grantOption:
+			text += " WITH GRANT OPTION"
+		}
+		others = append(others, text)
+	}
+	for _, role := range roles {
+		others = append(others, "ROLE "+role)
+	}
+
+	return granted, others
 }

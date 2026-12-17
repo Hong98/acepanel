@@ -2,21 +2,18 @@ package websitestat
 
 import (
 	"fmt"
-	"log/slog"
 	"net"
 	"os"
 )
 
-// Listener 通过 Unix Datagram Socket 监听 nginx syslog 消息
+// Listener 接收 Web 服务器的 syslog 消息
 type Listener struct {
 	path string
 	conn *net.UnixConn
-	log  *slog.Logger
-	buf  []byte // 读缓冲区，在 readLoop 单 goroutine 中复用
+	buf  []byte // 复用的读缓冲区，Read 不可并发
 }
 
-// NewListener 创建并绑定 Unix Datagram Socket 监听器
-func NewListener(path string, log *slog.Logger) (*Listener, error) {
+func NewListener(path string) (*Listener, error) {
 	// 清理可能残留的旧 socket 文件
 	_ = os.Remove(path)
 
@@ -26,7 +23,7 @@ func NewListener(path string, log *slog.Logger) (*Listener, error) {
 		return nil, fmt.Errorf("failed to listen on unix socket %s: %w", path, err)
 	}
 
-	// 确保 nginx 用户可写
+	// 允许 Web 服务器用户写入
 	if err = os.Chmod(path, 0666); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("failed to chmod socket: %w", err)
@@ -35,12 +32,11 @@ func NewListener(path string, log *slog.Logger) (*Listener, error) {
 	return &Listener{
 		path: path,
 		conn: conn,
-		log:  log,
 		buf:  make([]byte, 256*1024),
 	}, nil
 }
 
-// Read 读取一条 syslog 消息，返回 tag 和 JSON 数据
+// Read 读取一条消息并拆出 tag 与 JSON
 func (l *Listener) Read() (string, []byte, error) {
 	n, err := l.conn.Read(l.buf)
 	if err != nil {

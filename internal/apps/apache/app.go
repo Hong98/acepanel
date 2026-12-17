@@ -78,13 +78,13 @@ func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 		service.Error(w, http.StatusInternalServerError, s.t.Get("failed to get apache workers: %v", err))
 		return
 	}
-	mem := tools.FormatBytes(cast.ToFloat64(out))
+	// ps 的 RSS 列单位是 KB
+	mem := tools.FormatBytes(cast.ToFloat64(out) * 1024)
 	data = append(data, types.NV{
 		Name:  s.t.Get("Memory"),
 		Value: mem,
 	})
 
-	// Parse server-status output
 	if match := regexp.MustCompile(`Total Accesses:\s*(\d+)`).FindStringSubmatch(status); len(match) == 2 {
 		data = append(data, types.NV{
 			Name:  s.t.Get("Total Accesses"),
@@ -130,7 +130,6 @@ func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, data)
 }
 
-// GetConfigTune 获取 Apache 配置调整参数
 func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	confPath := app.Root + "/server/apache/conf/extra/httpd-default.conf"
 	defaultConf, err := io.Read(confPath)
@@ -144,7 +143,7 @@ func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 		eventBlock = m[1]
 	}
 
-	// 面板统一写入 httpd-default.conf，未写入过的从 httpd-mpm.conf 的 event 块读取默认值
+	// 未设置的参数取 httpd-mpm.conf 的默认值
 	tune := new(ConfigTune)
 	fields := s.tuneFields(tune)
 	confval.Directive.Read(defaultConf, fields)
@@ -159,7 +158,6 @@ func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, tune)
 }
 
-// UpdateConfigTune 更新 Apache 配置调整参数
 func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[ConfigTune](r)
 	if err != nil {
@@ -174,24 +172,10 @@ func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// MPM 参数一并写入 httpd-default.conf，其 Include 顺序在 httpd-mpm.conf 之后，顶层定义覆盖块内默认值
+	// httpd-default.conf 中的 MPM 参数覆盖 httpd-mpm.conf
 	config = confval.Directive.Write(config, s.tuneFields(req))
 
-	if err = io.Write(confPath, config, 0644); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	if err = s.Reload(r.Context()); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("app config tune saved"),
-		slog.String("type", biz.OperationTypeApp),
-		slog.Uint64("operator_id", biz.OperatorID(r.Context())),
-		slog.String("app", "apache"),
-		slog.String("path", confPath),
+	common.WriteTune(w, r, s.log, s.t, "apache", confPath, config, 0644, s.Reload,
 		slog.String("start_servers", req.StartServers),
 		slog.String("min_spare_threads", req.MinSpareThreads),
 		slog.String("max_spare_threads", req.MaxSpareThreads),
@@ -203,20 +187,16 @@ func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 		slog.String("max_keep_alive_requests", req.MaxKeepAliveRequests),
 		slog.String("keep_alive_timeout", req.KeepAliveTimeout),
 	)
-
-	service.Success(w, nil)
 }
 
 func (s *App) tuneFields(t *ConfigTune) []confval.Field {
 	return []confval.Field{
-		// MPM 事件模型
 		{Key: "StartServers", Value: &t.StartServers},
 		{Key: "MinSpareThreads", Value: &t.MinSpareThreads},
 		{Key: "MaxSpareThreads", Value: &t.MaxSpareThreads},
 		{Key: "ThreadsPerChild", Value: &t.ThreadsPerChild},
 		{Key: "MaxRequestWorkers", Value: &t.MaxRequestWorkers},
 		{Key: "MaxConnectionsPerChild", Value: &t.MaxConnectionsPerChild},
-		// 连接设置
 		{Key: "Timeout", Value: &t.Timeout},
 		{Key: "KeepAlive", Value: &t.KeepAlive},
 		{Key: "MaxKeepAliveRequests", Value: &t.MaxKeepAliveRequests},

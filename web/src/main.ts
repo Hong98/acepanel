@@ -18,7 +18,7 @@ async function setupApp() {
   await setupPanel()
   app.use(gettext)
 
-  await setupRouter(app)
+  setupRouter(app)
   app.mount('#app')
 }
 
@@ -27,7 +27,7 @@ const setupPanel = async () => {
   const permissionStore = usePermissionStore()
   setCurrent(themeStore.locale)
 
-  // 请求失败时沿用本地已存的语言和名称继续启动，错误提示由全局拦截器弹出
+  // 请求失败时沿用本地设置继续启动
   const data = await home
     .panel()
     .send()

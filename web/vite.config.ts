@@ -14,12 +14,14 @@ export default defineConfig(({ mode }) => {
   return {
     base: VITE_PUBLIC_PATH,
     resolve: {
-      alias: {
-        '~': rootPath,
-        '@': srcPath,
+      alias: [
+        { find: '~', replacement: rootPath },
+        { find: '@', replacement: srcPath },
         // 剔除 vue3-gettext 附带的 pofile
-        pofile: `${rootPath}/config/pofile-stub.ts`
-      }
+        { find: 'pofile', replacement: `${rootPath}/config/pofile-stub.ts` },
+        // 避免 vuedraggable 的 UMD 构建引入带编译器的 vue
+        { find: /^vue$/, replacement: 'vue/dist/vue.runtime.esm-bundler.js' }
+      ]
     },
     plugins: setupVitePlugins(),
     server: {

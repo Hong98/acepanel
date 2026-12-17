@@ -82,15 +82,13 @@ func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *App) GetConfig(w http.ResponseWriter, r *http.Request) {
-	s.log.Info(s.t.Get("app config viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "rocketmq"), slog.String("path", s.configPath()))
-	common.ServeConfig(w, s.configPath())
+	common.ServeConfig(w, r, s.log, s.t, "rocketmq", s.configPath())
 }
 
 func (s *App) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 	common.SaveConfig(w, r, s.log, s.t, "rocketmq", s.configPath(), 0644, s.restart)
 }
 
-// GetConfigTune 获取 RocketMQ 配置调整参数
 func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	config, _ := io.Read(s.configPath())
 	heapRaw, _ := io.Read(s.heapEnvPath())
@@ -105,7 +103,6 @@ func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, tune)
 }
 
-// UpdateConfigTune 更新 RocketMQ 配置调整参数
 func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[ConfigTune](r)
 	if err != nil {
@@ -117,12 +114,6 @@ func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 
 	config = confval.Properties.Write(config, s.tuneFields(req))
 
-	if err = io.Write(s.configPath(), config, 0644); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	// 更新 JVM 堆内存
 	if req.NamesrvHeapInitSize != "" || req.NamesrvHeapMaxSize != "" || req.BrokerHeapInitSize != "" || req.BrokerHeapMaxSize != "" {
 		heapRaw, _ := io.Read(s.heapEnvPath())
 		if err = io.Write(s.heapEnvPath(), s.setHeapEnv(heapRaw, req), 0644); err != nil {
@@ -131,15 +122,7 @@ func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err = s.restart(r.Context()); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("app config tune saved"),
-		slog.String("type", biz.OperationTypeApp),
-		slog.Uint64("operator_id", biz.OperatorID(r.Context())),
-		slog.String("app", "rocketmq"),
+	common.WriteTune(w, r, s.log, s.t, "rocketmq", s.configPath(), config, 0644, s.restart,
 		slog.String("broker_name", req.BrokerName),
 		slog.String("listen_port", req.ListenPort),
 		slog.String("namesrv_addr", req.NamesrvAddr),
@@ -148,8 +131,6 @@ func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 		slog.String("store_path_root_dir", req.StorePathRootDir),
 		slog.String("max_message_size", req.MaxMessageSize),
 	)
-
-	service.Success(w, nil)
 }
 
 // configPath 返回 broker 配置文件路径
@@ -157,7 +138,6 @@ func (s *App) configPath() string {
 	return app.Root + "/server/rocketmq/conf/broker.conf"
 }
 
-// heapEnvPath 返回 JVM 堆内存配置文件路径
 func (s *App) heapEnvPath() string {
 	return app.Root + "/server/rocketmq/conf/heap.env"
 }
@@ -180,12 +160,12 @@ func (s *App) tuneFields(t *ConfigTune) []confval.Field {
 	}
 }
 
-// heapOpts 从 heap.env 中提取指定环境变量的堆内存配置
+// heapOpts 解析 envKey 的 -Xms 与 -Xmx
 func (s *App) heapOpts(content string, envKey string) (initSize, maxSize string) {
 	return confval.JVMHeap(confval.Properties.Get(content, envKey))
 }
 
-// setHeapEnv 生成 heap.env 的内容，未填的项沿用已有值
+// setHeapEnv 生成 heap.env 的内容，未填项沿用已有值
 func (s *App) setHeapEnv(content string, req *ConfigTune) string {
 	nsInit, nsMax := s.heapOpts(content, namesrvHeapKey)
 	brInit, brMax := s.heapOpts(content, brokerHeapKey)

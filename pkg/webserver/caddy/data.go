@@ -6,13 +6,13 @@ const MainConf = ServerRoot + "/Caddyfile"
 
 const htmlDir = ServerRoot + "/html"
 
-// acmeDir HTTP-01 验证目录，站点与兜底站点以它为根提供 token
+// acmeDir HTTP-01 验证 token 的根目录
 const acmeDir = ServerRoot + "/acme"
 
-// ErrorLogPath 全局错误日志，Caddy 没有站点级错误日志
+// ErrorLogPath Caddy 只有全局错误日志
 const ErrorLogPath = ServerRoot + "/logs/error.log"
 
-// panelACMEConf 面板验证写入的 token 文件名，供清理
+// panelACMEConf 面板验证 token 清单
 const panelACMEConf = ServerRoot + "/conf/acme-tokens"
 
 const confName = "caddy.conf"
@@ -41,14 +41,14 @@ const errorPageConf = `handle_errors 404 {
 }
 `
 
-// statConf 访问统计日志片段，%s 为站点名
+// statConf 统计日志片段，引号使站点名始终为字符串
 const statConf = `log ace_stat {
 	output net unixgram//tmp/ace_stats.sock {
 		soft_start
 	}
 	format append {
 		fields {
-			site %s
+			site "%s"
 		}
 	}
 }

@@ -12,10 +12,9 @@ import firewall from '@/api/panel/firewall'
 import AppButton from '@/components/system/AppButton.vue'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
-import { useTablePagination } from '@/components/system/composables/useTablePagination'
 import { formatDateTime } from '@/utils'
 
-import { codeToName } from '../website/stats/country-name-map'
+import { countryName } from '../website/stats/country-name-map'
 
 const { $gettext, $pgettext } = useGettext()
 const { confirmAction } = useConfirm()
@@ -26,7 +25,6 @@ const scanEnabled = ref(false)
 const ready = ref(false)
 const currentTab = ref('overview')
 
-// 日期范围
 const dateRange = ref<[number, number] | null>(null)
 
 function initDateRange() {
@@ -45,35 +43,47 @@ function formatDate(ts: number): string {
 const startDate = computed(() => (dateRange.value ? formatDate(dateRange.value[0]) : ''))
 const endDate = computed(() => (dateRange.value ? formatDate(dateRange.value[1]) : ''))
 
-// 汇总数据
 const summary = ref({ total_count: 0, unique_ips: 0, unique_ports: 0 })
 const summaryLoading = ref(false)
 const prevSummary = ref({ total_count: 0, unique_ips: 0, unique_ports: 0 })
 
-// 趋势数据
 const trendData = ref<any[]>([])
 const trendLoading = ref(false)
 
-// Top IP
 const topIPs = ref<any[]>([])
 const topIPsLoading = ref(false)
 
-// Top 端口
 const topPorts = ref<any[]>([])
 const topPortsLoading = ref(false)
 
-// 事件列表
-const events = ref<any[]>([])
-const eventsTotal = ref(0)
-const eventsPage = ref(1)
-const eventsPageSize = ref(20)
-const eventsLoading = ref(false)
-const eventsPagination = useTablePagination(eventsPage, eventsPageSize, eventsTotal, [20, 50, 100])
 const searchIP = ref('')
 const searchPort = ref<number | null>(null)
 const searchLocation = ref('')
+const {
+  loading: eventsLoading,
+  data: events,
+  page: eventsPage,
+  pageSize: eventsPageSize,
+  reload: reloadEvents,
+  pagination: eventsPagination,
+} = usePagedTable(
+  (page, pageSize) =>
+    firewall.scanEvents(
+      startDate.value,
+      endDate.value,
+      page,
+      pageSize,
+      searchIP.value || undefined,
+      searchPort.value || undefined,
+      searchLocation.value || undefined,
+    ),
+  {
+    pageSizes: [20, 50, 100],
+    immediate: false,
+    data: (res) => res.items ?? [],
+  },
+)
 
-// 自动屏蔽列表
 const searchBlockIP = ref('')
 const selectedBlockIPs = ref<string[]>([])
 const {
@@ -99,7 +109,6 @@ const loadSummary = () => {
     }),
   ]
 
-  // 获取上一个同长度周期的数据用于对比
   if (dateRange.value) {
     const rangeMs = dateRange.value[1] - dateRange.value[0]
     const oneDayMs = 24 * 60 * 60 * 1000
@@ -150,28 +159,6 @@ const loadTopPorts = () => {
     })
 }
 
-const loadEvents = () => {
-  eventsLoading.value = true
-  useRequest(
-    firewall.scanEvents(
-      startDate.value,
-      endDate.value,
-      eventsPage.value,
-      eventsPageSize.value,
-      searchIP.value || undefined,
-      searchPort.value || undefined,
-      searchLocation.value || undefined,
-    ),
-  )
-    .onSuccess(({ data }) => {
-      events.value = data.items || []
-      eventsTotal.value = data.total || 0
-    })
-    .onComplete(() => {
-      eventsLoading.value = false
-    })
-}
-
 const refreshOverview = () => {
   loadSummary()
   loadTrend()
@@ -183,18 +170,14 @@ watch(dateRange, () => {
   if (dateRange.value) {
     refreshOverview()
     if (currentTab.value === 'events') {
-      loadEvents()
+      reloadEvents()
     }
   }
 })
 
-watch([eventsPage, eventsPageSize], () => {
-  loadEvents()
-})
-
 watch(currentTab, (val) => {
-  if (val === 'events' && events.value.length === 0) {
-    loadEvents()
+  if (val === 'events') {
+    reloadEvents()
   }
   if (val === 'blocks') {
     reloadBlocks()
@@ -211,7 +194,6 @@ onMounted(() => {
   })
 })
 
-// 趋势图表
 const trendOption = computed<EChartsOption>(() => ({
   tooltip: {
     trigger: 'axis',
@@ -262,7 +244,6 @@ const trendOption = computed<EChartsOption>(() => ({
   ],
 }))
 
-// 拉黑 IP
 const handleBlock = async (ip: string) => {
   const family = ip.includes(':') ? 'ipv6' : 'ipv4'
   await firewall.createIpRule({
@@ -275,7 +256,6 @@ const handleBlock = async (ip: string) => {
   window.$message.success($gettext('%{ address } blocked successfully', { address: ip }))
 }
 
-// 操作列：拉黑按钮
 const blockColumn = {
   title: $gettext('Actions'),
   key: 'actions',
@@ -306,8 +286,7 @@ const topIPColumns: any = [
     key: 'country',
     minWidth: 120,
     render: (row: any) =>
-      [codeToName[row.country] || row.country, row.region, row.city].filter(Boolean).join(' ') ||
-      '-',
+      [countryName(row.country), row.region, row.city].filter(Boolean).join(' ') || '-',
   },
   { title: $gettext('Scan Count'), key: 'total_count', width: 120, sorter: 'default' },
   { title: $gettext('Port Count'), key: 'port_count', width: 120 },
@@ -334,8 +313,7 @@ const eventColumns: any = [
     key: 'country',
     minWidth: 120,
     render: (row: any) =>
-      [codeToName[row.country] || row.country, row.region, row.city].filter(Boolean).join(' ') ||
-      '-',
+      [countryName(row.country), row.region, row.city].filter(Boolean).join(' ') || '-',
   },
   { title: $gettext('Port'), key: 'port', width: 100 },
   { title: $gettext('Protocol'), key: 'protocol', width: 100 },
@@ -359,7 +337,7 @@ const handleClear = async () => {
   await firewall.scanClear()
   window.$message.success($gettext('Cleared successfully'))
   refreshOverview()
-  loadEvents()
+  reloadEvents()
 }
 
 const handleUnblock = async (ips: string[]) => {
@@ -369,7 +347,7 @@ const handleUnblock = async (ips: string[]) => {
   refreshBlocks()
 }
 
-// 未勾选时同步返回，避免解封按钮闪一下加载图标
+// 未勾选时同步返回，避免按钮闪现加载态
 const batchUnblock = () => {
   if (selectedBlockIPs.value.length === 0) {
     window.$message.info($gettext('Please select IPs to unblock'))
@@ -438,7 +416,6 @@ const blockColumns: any = [
 </script>
 
 <template>
-  <!-- 未启用提示 -->
   <n-result v-if="ready && !scanEnabled" status="info" :title="$gettext('Scan Awareness Disabled')">
     <template #footer>
       <n-text depth="3">
@@ -447,14 +424,12 @@ const blockColumns: any = [
     </template>
   </n-result>
 
-  <!-- 已启用 -->
   <n-flex v-else-if="ready" vertical :size="20">
     <n-tabs v-model:value="currentTab" type="segment">
       <n-tab name="overview" :tab="$gettext('Overview')" />
       <n-tab name="events" :tab="$gettext('Scan Events')" />
       <n-tab name="blocks" :tab="$gettext('Blocked IPs')" />
     </n-tabs>
-    <!-- 工具栏 -->
     <div
       v-if="currentTab !== 'blocks'"
       class="flex flex-wrap gap-2 w-full items-center justify-between"
@@ -467,14 +442,18 @@ const blockColumns: any = [
         class="w-full md:w-auto"
       />
       <n-flex items-center :size="8" class="w-full md:w-auto">
+        <!-- clear 事件先于值更新触发，须先手动清空 -->
         <n-input
           v-if="currentTab === 'events'"
           v-model:value="searchIP"
           :placeholder="$gettext('Search IP')"
           clearable
           class="md:!w-40"
-          @clear="loadEvents()"
-          @keyup.enter="loadEvents()"
+          @clear="
+            searchIP = '';
+            reloadEvents()
+          "
+          @keyup.enter="reloadEvents()"
         />
         <n-input-number
           v-if="currentTab === 'events'"
@@ -483,8 +462,11 @@ const blockColumns: any = [
           clearable
           :show-button="false"
           class="w-full md:!w-25"
-          @clear="loadEvents()"
-          @keyup.enter="loadEvents()"
+          @clear="
+            searchPort = null;
+            reloadEvents()
+          "
+          @keyup.enter="reloadEvents()"
         />
         <n-input
           v-if="currentTab === 'events'"
@@ -492,8 +474,11 @@ const blockColumns: any = [
           :placeholder="$gettext('Location')"
           clearable
           class="md:!w-40"
-          @clear="loadEvents()"
-          @keyup.enter="loadEvents()"
+          @clear="
+            searchLocation = '';
+            reloadEvents()
+          "
+          @keyup.enter="reloadEvents()"
         />
         <ConfirmDialog
           type="danger"
@@ -509,9 +494,7 @@ const blockColumns: any = [
       </n-flex>
     </div>
 
-    <!-- 概览 -->
     <template v-if="currentTab === 'overview'">
-      <!-- 统计卡片 -->
       <n-spin :show="summaryLoading">
         <n-grid cols="2 m:3" responsive="screen" :x-gap="16" :y-gap="16">
           <n-gi>
@@ -554,14 +537,12 @@ const blockColumns: any = [
         </n-grid>
       </n-spin>
 
-      <!-- 趋势图 -->
       <n-card :bordered="false" :title="$gettext('Scan Trend')">
         <n-spin :show="trendLoading">
           <v-chart class="h-300px" :option="trendOption" autoresize />
         </n-spin>
       </n-card>
 
-      <!-- Top IP 和 Top 端口 -->
       <n-grid cols="1 m:2" responsive="screen" :x-gap="16" :y-gap="16">
         <n-gi>
           <n-card h-full :bordered="false" :title="$gettext('Top 10 Source IPs')">
@@ -588,7 +569,6 @@ const blockColumns: any = [
       </n-grid>
     </template>
 
-    <!-- 扫描记录 -->
     <template v-if="currentTab === 'events'">
       <n-alert type="info" :bordered="false">
         {{
@@ -613,7 +593,6 @@ const blockColumns: any = [
       </n-card>
     </template>
 
-    <!-- 自动屏蔽列表 -->
     <template v-if="currentTab === 'blocks'">
       <div class="flex flex-wrap gap-2 w-full items-center justify-between">
         <n-flex items-center :size="8">

@@ -8,7 +8,6 @@ import { router } from '@/router'
 import { useThemeStore } from '@/stores'
 import { renderLocalIcon } from '@/utils'
 
-// 环境列表与已安装列表共用的表格列
 export function useEnvColumns(
   options: { showLatest?: boolean; onInstall?: (row: any) => void | Promise<void> } = {},
 ) {

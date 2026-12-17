@@ -30,7 +30,6 @@ const defaultModel = () => ({
 const model = ref<any>(defaultModel())
 const aliasList = ref<{ key: string; value: string }[]>([])
 
-// alias list ↔ model.alias 同步
 watch(
   aliasList,
   (list) => {
@@ -80,7 +79,6 @@ const handleSubmit = async () => {
     : cert.certCreate(model.value)
   await req
   window.$bus.emit('cert:refresh-cert')
-  window.$bus.emit('cert:refresh-async')
   show.value = false
   window.$message.success(
     isEdit.value ? $gettext('Update successful') : $gettext('Created successfully'),

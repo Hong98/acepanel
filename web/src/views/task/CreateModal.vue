@@ -2,23 +2,20 @@
 import { useGettext } from 'vue3-gettext'
 
 import app from '@/api/panel/app'
-import storage from '@/api/panel/backup-storage'
 import container from '@/api/panel/container'
 import cron from '@/api/panel/cron'
-import database from '@/api/panel/database'
-import home from '@/api/panel/home'
-import website from '@/api/panel/website'
-import { WEBSERVER_SLUGS } from '@/utils'
+import { useBackupTargets, useBackupTypes } from '@/views/backup/composables/useBackupSources'
 
 const { $gettext } = useGettext()
 const show = defineModel<boolean>('show', { type: Boolean, required: true })
 
 const props = defineProps<{
-  mode: 'create' | 'edit'
   editData?: any
 }>()
 
 const emit = defineEmits(['saved'])
+
+const isEdit = computed(() => !!props.editData)
 
 const defaultModel = () => ({
   id: 0,
@@ -46,7 +43,7 @@ const defaultModel = () => ({
 
 const headerList = ref<{ key: string; value: string }[]>([])
 
-// 目录备份名称可用的占位符，保存时由后端按各目录替换
+// 占位符由后端按各目录替换
 const backupNamePlaceholders = [
   { value: '{name}', label: $gettext('Directory name') },
   { value: '{parent}', label: $gettext('Parent directory name') },
@@ -55,36 +52,9 @@ const backupNamePlaceholders = [
 
 const formModel = ref(defaultModel())
 
-const websites = ref<any[]>([])
-const storages = ref<any[]>([])
+const installed = useBackupTypes()
+const { websites, storages, databases, databasesLoading, loadDatabases } = useBackupTargets()
 const containers = ref<any[]>([])
-const databases = ref<any[]>([])
-
-const { data: installedEnvironment } = useRequest(home.installedEnvironment, {
-  initialData: {
-    db: [
-      {
-        label: '',
-        value: '',
-      },
-    ],
-  },
-})
-
-const mySQLInstalled = computed(() => {
-  return installedEnvironment.value.db.find((item: any) => item.value === 'mysql')
-})
-
-const postgreSQLInstalled = computed(() => {
-  return installedEnvironment.value.db.find((item: any) => item.value === 'postgresql')
-})
-
-const clickHouseInstalled = computed(() => {
-  return installedEnvironment.value.db.find((item: any) => item.value === 'clickhouse')
-})
-
-const redisInstalled = ref(false)
-const valkeyInstalled = ref(false)
 
 const containerInstalled = ref(false)
 
@@ -98,15 +68,7 @@ const openPathSelector = (index: number) => {
   showPathSelector.value = true
 }
 
-watch(showPathSelector, (val) => {
-  if (!val && pathSelectorPath.value && editingPathIndex.value >= 0) {
-    formModel.value.targets[editingPathIndex.value] = pathSelectorPath.value
-    editingPathIndex.value = -1
-  }
-})
-
 const handleSubmit = async () => {
-  // 提交前将 headerList 同步到 headers map
   const headersMap: Record<string, string> = {}
   for (const item of headerList.value) {
     if (item.key) {
@@ -115,13 +77,12 @@ const handleSubmit = async () => {
   }
   formModel.value.headers = headersMap
   const data = { ...formModel.value }
-  await (props.mode === 'create' ? cron.create(data) : cron.update(data.id, data))
+  await (isEdit.value ? cron.update(data.id, data) : cron.create(data))
   show.value = false
   window.$message.success(
-    props.mode === 'create' ? $gettext('Created successfully') : $gettext('Modified successfully'),
+    isEdit.value ? $gettext('Modified successfully') : $gettext('Created successfully'),
   )
   emit('saved')
-  window.$bus.emit('task:refresh-cron')
 }
 
 const generateTaskName = () => {
@@ -156,7 +117,6 @@ const generateTaskName = () => {
   }
 }
 
-// 监听类型变更自动生成名称
 watch(
   () => [
     formModel.value.type,
@@ -166,7 +126,7 @@ watch(
     formModel.value.method,
   ],
   () => {
-    if (props.mode === 'create') {
+    if (!isEdit.value) {
       generateTaskName()
     }
   },
@@ -175,7 +135,6 @@ watch(
 
 const skipClearTargets = ref(false)
 
-// 切换类型或子类型时重置 targets
 watch(
   () => formModel.value.sub_type,
   () => {
@@ -191,11 +150,9 @@ watch(
   },
 )
 
-// 连续切换类型时只认最后一次请求，先发后到的结果不能覆盖列表或提前结束加载态
+// 连续切换类型时只采用最后一次请求的结果
 let containersSeq = 0
-let databasesSeq = 0
 
-// 加载容器列表
 const containersLoading = ref(false)
 const loadContainers = () => {
   const current = ++containersSeq
@@ -213,28 +170,9 @@ const loadContainers = () => {
     })
 }
 
-// 加载数据库列表
-const databasesLoading = ref(false)
-const loadDatabases = (type: string) => {
-  const current = ++databasesSeq
-  databasesLoading.value = true
-  useRequest(database.list(1, 10000, type))
-    .onSuccess(({ data }: { data: any }) => {
-      if (current !== databasesSeq) return
-      databases.value = (data.items || []).map((item: any) => ({
-        label: `${item.name} (${item.server_name || 'local'})`,
-        value: item.name,
-      }))
-    })
-    .onComplete(() => {
-      if (current === databasesSeq) databasesLoading.value = false
-    })
-}
-
-// 显示时初始化数据
 watch(show, (val) => {
   if (val) {
-    if (props.mode === 'edit' && props.editData) {
+    if (props.editData) {
       const config = props.editData.config || {}
       skipClearTargets.value = true
       formModel.value = {
@@ -248,7 +186,7 @@ watch(show, (val) => {
         sub_type: config.type || '',
         flock: config.flock ?? false,
         storage: config.storage || 0,
-        script: '',
+        script: props.editData.script ?? '',
         url: config.url || '',
         method: config.method || 'GET',
         headers: config.headers || {},
@@ -260,11 +198,9 @@ watch(show, (val) => {
       nextTick(() => {
         skipClearTargets.value = false
       })
-      // 回填 headerList
       headerList.value = Object.entries(config.headers || {}).map(
         ([key, value]: [string, any]) => ({ key, value }),
       )
-      // 加载关联数据
       if (props.editData.type === 'cutoff' && config.type === 'container') {
         loadContainers()
       }
@@ -281,7 +217,6 @@ watch(show, (val) => {
   }
 })
 
-// 监听子类型变化加载数据
 watch(
   () => formModel.value.sub_type,
   (val) => {
@@ -291,7 +226,7 @@ watch(
     if (formModel.value.type === 'backup' && ['mysql', 'postgresql', 'clickhouse'].includes(val)) {
       loadDatabases(val)
     }
-    // Redis/Valkey 整实例备份，无库名，target 固定为实例类型
+    // Redis/Valkey 为整实例备份，无库名
     if (formModel.value.type === 'backup' && (val === 'redis' || val === 'valkey')) {
       formModel.value.targets = [val]
     }
@@ -299,35 +234,8 @@ watch(
 )
 
 onMounted(() => {
-  useRequest(app.isInstalled(WEBSERVER_SLUGS)).onSuccess(({ data }) => {
-    if (data) {
-      useRequest(website.list('all', 1, 10000)).onSuccess(({ data }: { data: any }) => {
-        for (const item of data.items) {
-          websites.value.push({
-            label: item.name,
-            value: item.name,
-          })
-        }
-      })
-    }
-  })
   useRequest(app.isInstalled('docker,podman')).onSuccess(({ data }) => {
     containerInstalled.value = !!data
-  })
-  useRequest(app.isInstalled('redis')).onSuccess(({ data }) => {
-    redisInstalled.value = !!data
-  })
-  useRequest(app.isInstalled('valkey')).onSuccess(({ data }) => {
-    valkeyInstalled.value = !!data
-  })
-  useRequest(storage.list(1, 10000)).onSuccess(({ data }: { data: any }) => {
-    storages.value = []
-    for (const item of data.items) {
-      storages.value.push({
-        label: item.name,
-        value: item.id,
-      })
-    }
   })
 })
 </script>
@@ -335,10 +243,10 @@ onMounted(() => {
 <template>
   <app-modal
     v-model:show="show"
-    :title="mode === 'create' ? $gettext('Create Scheduled Task') : $gettext('Edit Scheduled Task')"
+    :title="isEdit ? $gettext('Edit Scheduled Task') : $gettext('Create Scheduled Task')"
   >
     <n-form>
-      <n-form-item v-if="mode === 'create'" :label="$gettext('Task Type')">
+      <n-form-item v-if="!isEdit" :label="$gettext('Task Type')">
         <n-select
           v-model:value="formModel.type"
           :options="[
@@ -383,7 +291,6 @@ onMounted(() => {
         <n-text>{{ $gettext('Script Content') }}</n-text>
         <common-editor v-model:value="formModel.script" lang="shell" height="40vh" />
       </div>
-      <!-- URL 类型 -->
       <template v-if="formModel.type === 'url'">
         <n-form-item :label="$gettext('Request Method')">
           <n-select
@@ -452,29 +359,27 @@ onMounted(() => {
           </n-gi>
         </n-grid>
       </template>
-      <!-- 备份类型 -->
       <n-form-item v-if="formModel.type === 'backup'" :label="$gettext('Backup Type')">
         <n-radio-group v-model:value="formModel.sub_type">
           <n-radio value="website">{{ $gettext('Website') }}</n-radio>
-          <n-radio value="mysql" :disabled="!mySQLInstalled">
+          <n-radio value="mysql" :disabled="!installed.has('mysql')">
             {{ $gettext('MySQL Database') }}
           </n-radio>
-          <n-radio value="postgresql" :disabled="!postgreSQLInstalled">
+          <n-radio value="postgresql" :disabled="!installed.has('postgresql')">
             {{ $gettext('PostgreSQL Database') }}
           </n-radio>
-          <n-radio value="clickhouse" :disabled="!clickHouseInstalled">
+          <n-radio value="clickhouse" :disabled="!installed.has('clickhouse')">
             {{ $gettext('ClickHouse Database') }}
           </n-radio>
-          <n-radio value="redis" :disabled="!redisInstalled">
+          <n-radio value="redis" :disabled="!installed.has('redis')">
             {{ $gettext('Redis') }}
           </n-radio>
-          <n-radio value="valkey" :disabled="!valkeyInstalled">
+          <n-radio value="valkey" :disabled="!installed.has('valkey')">
             {{ $gettext('Valkey') }}
           </n-radio>
           <n-radio value="path">{{ $gettext('Directory') }}</n-radio>
         </n-radio-group>
       </n-form-item>
-      <!-- 日志切割子类型 -->
       <n-form-item v-if="formModel.type === 'cutoff'" :label="$gettext('Rotation Type')">
         <n-radio-group v-model:value="formModel.sub_type">
           <n-radio value="website">{{ $gettext('Website') }}</n-radio>
@@ -483,7 +388,6 @@ onMounted(() => {
           }}</n-radio>
         </n-radio-group>
       </n-form-item>
-      <!-- 网站多选 -->
       <n-form-item
         v-if="
           (formModel.sub_type === 'website' && formModel.type === 'backup') ||
@@ -498,7 +402,6 @@ onMounted(() => {
           :placeholder="$gettext('Select Website')"
         />
       </n-form-item>
-      <!-- 数据库多选 -->
       <n-form-item
         v-if="
           formModel.type === 'backup' &&
@@ -514,7 +417,6 @@ onMounted(() => {
           :placeholder="$gettext('Select Database')"
         />
       </n-form-item>
-      <!-- 目录路径 -->
       <n-form-item
         v-if="formModel.type === 'backup' && formModel.sub_type === 'path'"
         :label="$gettext('Select Directory')"
@@ -534,7 +436,6 @@ onMounted(() => {
           </template>
         </n-dynamic-input>
       </n-form-item>
-      <!-- 目录备份名称 -->
       <n-form-item
         v-if="formModel.type === 'backup' && formModel.sub_type === 'path'"
         :label="$gettext('Backup Name')"
@@ -562,7 +463,6 @@ onMounted(() => {
           </span>
         </template>
       </n-form-item>
-      <!-- 容器多选 -->
       <n-form-item
         v-if="formModel.type === 'cutoff' && formModel.sub_type === 'container'"
         :label="$gettext('Select Container')"
@@ -575,7 +475,6 @@ onMounted(() => {
           :placeholder="$gettext('Select Container')"
         />
       </n-form-item>
-      <!-- 存储选择 -->
       <n-form-item
         v-if="formModel.type === 'backup' || formModel.type === 'cutoff'"
         :label="$gettext('Storage')"
@@ -588,11 +487,15 @@ onMounted(() => {
       </n-form-item>
     </n-form>
     <app-button type="info" @click="handleSubmit" mt-10 block>
-      {{ mode === 'create' ? $gettext('Submit') : $gettext('Save') }}
+      {{ isEdit ? $gettext('Save') : $gettext('Submit') }}
     </app-button>
   </app-modal>
-  <!-- 目录选择器 -->
-  <path-selector v-model:show="showPathSelector" v-model:path="pathSelectorPath" :dir="true" />
+  <path-selector
+    v-model:show="showPathSelector"
+    v-model:path="pathSelectorPath"
+    :dir="true"
+    @select="(path: string) => (formModel.targets[editingPathIndex] = path)"
+  />
 </template>
 
 <style scoped lang="scss"></style>

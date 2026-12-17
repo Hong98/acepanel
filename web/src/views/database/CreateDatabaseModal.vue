@@ -4,9 +4,11 @@ import { useGettext } from 'vue3-gettext'
 
 import database from '@/api/panel/database'
 import { generateRandomString } from '@/utils'
+import { databaseFeatures } from '@/utils/database'
 
 const props = defineProps<{
   type: string
+  servers: any[]
 }>()
 
 const { $gettext } = useGettext()
@@ -20,9 +22,13 @@ const defaultModel = () => ({
   host: 'localhost',
 })
 const createModel = ref(defaultModel())
+const features = computed(() => databaseFeatures(props.type))
 
-const servers = ref<{ label: string; value: string }[]>([])
-const serversLoading = ref(false)
+const serverOptions = computed(() =>
+  props.servers
+    .filter((server) => server.type === props.type)
+    .map((server) => ({ label: server.name, value: server.id })),
+)
 
 const hostTypeOptions = [
   { label: $gettext('Local (localhost)'), value: 'localhost' },
@@ -31,7 +37,6 @@ const hostTypeOptions = [
 ]
 const hostType = ref('localhost')
 
-// 监听 hostType 变化，同步到 createModel.host
 watch(hostType, (val) => {
   if (val !== 'specific') {
     createModel.value.host = val
@@ -41,33 +46,27 @@ watch(hostType, (val) => {
 })
 
 const handleCreate = async () => {
-  await database.create(createModel.value)
+  try {
+    // host 只对账号身份带 host 的类型有意义
+    await database.create({
+      ...createModel.value,
+      host: features.value.host ? createModel.value.host : '',
+    })
+  } finally {
+    // 失败时库或用户可能已创建，仍需刷新列表
+    window.$bus.emit('database:refresh')
+  }
   show.value = false
   window.$message.success($gettext('Created successfully'))
-  window.$bus.emit('database:refresh')
 }
 
 watch(
   () => show.value,
   (value) => {
     if (value) {
-      // 弹窗复用同一实例，重新打开时重置表单，避免残留上一种数据库类型选中的服务器
+      // 弹窗实例复用，须在打开时重置
       createModel.value = defaultModel()
       hostType.value = 'localhost'
-      serversLoading.value = true
-      useRequest(database.serverList(1, 10000, props.type))
-        .onSuccess(({ data }: { data: any }) => {
-          servers.value = []
-          for (const server of data.items) {
-            servers.value.push({
-              label: server.name,
-              value: server.id,
-            })
-          }
-        })
-        .onComplete(() => {
-          serversLoading.value = false
-        })
     }
   },
 )
@@ -81,8 +80,7 @@ watch(
           v-model:value="createModel.server_id"
           @keydown.enter.prevent
           :placeholder="$gettext('Select server')"
-          :options="servers"
-          :loading="serversLoading"
+          :options="serverOptions"
         />
       </n-form-item>
       <n-form-item path="database" :label="$gettext('Database Name')">
@@ -99,13 +97,17 @@ watch(
       <n-form-item
         v-if="!createModel.create_user"
         path="username"
-        :label="$gettext('Authorized User')"
+        :label="features.access === 'owner' ? $gettext('Owner') : $gettext('Authorized User')"
       >
         <n-input
           v-model:value="createModel.username"
           type="text"
           @keydown.enter.prevent
-          :placeholder="$gettext('Enter authorized username (leave empty for no authorization)')"
+          :placeholder="
+            features.access === 'owner'
+              ? $gettext('Enter owner username (leave empty to keep it with the server account)')
+              : $gettext('Enter authorized username (leave empty for no authorization)')
+          "
         />
       </n-form-item>
       <n-form-item v-if="createModel.create_user" path="username" :label="$gettext('Username')">
@@ -131,7 +133,7 @@ watch(
         </n-input-group>
       </n-form-item>
       <n-form-item
-        v-if="createModel.create_user && props.type === 'mysql'"
+        v-if="createModel.create_user && features.host"
         path="host-select"
         :label="$gettext('Host')"
       >
@@ -143,7 +145,7 @@ watch(
         />
       </n-form-item>
       <n-form-item
-        v-if="createModel.create_user && hostType === 'specific' && props.type === 'mysql'"
+        v-if="createModel.create_user && hostType === 'specific' && features.host"
         path="host"
         :label="$gettext('Specific Host')"
       >

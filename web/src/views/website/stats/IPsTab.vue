@@ -10,7 +10,7 @@ import { useGettext } from 'vue3-gettext'
 import website from '@/api/panel/website'
 import { formatBytes } from '@/utils/file'
 
-import { codeToName } from './country-name-map'
+import { countryName } from './country-name-map'
 import { useStatQuery } from './useStatQuery'
 
 const { $gettext } = useGettext()
@@ -21,12 +21,10 @@ const { loading, items, total, pagination } = useStatQuery(({ start, end, sites,
   website.statIPs(start, end, sites, page, limit),
 )
 
-// ISP 分布数据
+// 按 isp 分组时 ISP 名称在 country 字段
 const { loading: ispLoading, items: ispItems } = useStatQuery(({ start, end, sites }) =>
   website.statGeos(start, end, sites, 'isp', undefined, 15),
 )
-
-// ========== ISP 分布柱状图 ==========
 
 const ispBarOption = computed<EChartsOption>(() => {
   const sorted = ispItems.value.filter((i: any) => i.country)
@@ -61,10 +59,8 @@ const ispBarOption = computed<EChartsOption>(() => {
   }
 })
 
-// ========== 表格 ==========
-
 const formatGeo = (row: any) => {
-  const country = codeToName[row.country] || row.country
+  const country = countryName(row.country)
   const parts = [country, row.region, row.city].filter((s) => s && s !== '')
   return parts.join(' ') || '-'
 }

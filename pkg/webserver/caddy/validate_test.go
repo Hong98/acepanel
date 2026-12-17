@@ -20,7 +20,6 @@ import (
 	"github.com/acepanel/panel/v3/pkg/webserver/types"
 )
 
-// 用真实 caddy 二进制校验生成的配置
 func TestValidateWithCaddy(t *testing.T) {
 	bin := os.Getenv("CADDY_BIN")
 	if bin == "" {
@@ -28,7 +27,6 @@ func TestValidateWithCaddy(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	// 指定目录时布局保留下来，便于本机启动 caddy 冒烟测试
 	if smokeRoot := os.Getenv("CADDY_SMOKE_DIR"); smokeRoot != "" {
 		must.NoError(t, os.RemoveAll(smokeRoot))
 		must.NoError(t, os.MkdirAll(smokeRoot, 0755))
@@ -70,7 +68,7 @@ func TestValidateWithCaddy(t *testing.T) {
 	must.NoError(t, php.SetConfig("010-cache.conf", types.ScopeSite, d.PHPCacheConf()))
 	must.NoError(t, php.Save())
 
-	// 预置之间匹配器名可能重复，真实站点一次只用一个，这里各占一个站点
+	// 预设间匹配器名可能重复，各占一个站点
 	presets, _ := filepath.Glob(filepath.Join("..", "..", "embed", "rewrites", "caddy", "*.conf"))
 	must.NotEmpty(t, presets)
 	for _, preset := range presets {
@@ -89,7 +87,7 @@ func TestValidateWithCaddy(t *testing.T) {
 	}
 
 	proxyDir := newSite("proxy")
-	proxy, err := newProxyVhost(proxyDir)
+	proxy, err := newBaseVhost(proxyDir)
 	must.NoError(t, err)
 	must.NoError(t, proxy.SetListen([]types.Listen{{Address: "80"}, {Address: "8443", Args: []string{"ssl"}}}))
 	must.NoError(t, proxy.SetServerName([]string{"proxy.example.com"}))
@@ -117,7 +115,7 @@ func TestValidateWithCaddy(t *testing.T) {
 	must.NoError(t, proxy.Save())
 
 	staticDir := newSite("static")
-	static, err := newStaticVhost(staticDir)
+	static, err := newBaseVhost(staticDir)
 	must.NoError(t, err)
 	must.NoError(t, static.SetListen([]types.Listen{{Address: "127.0.0.1:80"}, {Address: "127.0.0.1:443", Args: []string{"ssl"}}}))
 	must.NoError(t, static.SetServerName([]string{"static.example.com"}))
@@ -127,7 +125,6 @@ func TestValidateWithCaddy(t *testing.T) {
 	must.NoError(t, static.SetEnable(false))
 	must.NoError(t, static.Save())
 
-	// 无域名站点
 	pmaDir := newSite("phpmyadmin")
 	must.NoError(t, os.WriteFile(filepath.Join(pmaDir, confName), []byte(":888 {\n\troot * "+filepath.Join(sites, "phpmyadmin", "public")+"\n\tphp_fastcgi unix//tmp/php-cgi-83.sock\n\tfile_server {\n\t\tindex index.php\n\t}\n}\n"), 0600))
 
@@ -164,9 +161,9 @@ import {sites}/*/config/caddy.conf
 	file_server
 }
 `)
-	// 冒烟站点用高位端口，可在本机启动后用 curl 验证
+	// 冒烟站点用高位端口，便于本机启动验证
 	smokeDir := newSite("smoke")
-	smoke, err := newStaticVhost(smokeDir)
+	smoke, err := newBaseVhost(smokeDir)
 	must.NoError(t, err)
 	must.NoError(t, smoke.SetListen([]types.Listen{{Address: "18080"}, {Address: "18443", Args: []string{"ssl"}}}))
 	must.NoError(t, smoke.SetServerName([]string{"localhost"}))
@@ -176,7 +173,6 @@ import {sites}/*/config/caddy.conf
 	must.NoError(t, smoke.SetBasicAuth([]types.BasicAuth{{Path: "/admin", UserFile: htpasswd}}))
 	must.NoError(t, smoke.SetRedirects([]types.Redirect{{Type: types.RedirectTypeURL, From: "/old", To: "/new", StatusCode: 302}}))
 	must.NoError(t, smoke.SetRawConfig("800-spa.conf", types.ScopeSite, d.SPAConf()))
-	// 静态前端 + /api 后端，SPA 回退不能吞掉代理路径
 	must.NoError(t, smoke.SetProxies([]types.Proxy{{Location: "^~ /api", Pass: "http://127.0.0.1:18090", Host: "$host"}}))
 	must.NoError(t, smoke.SetConfig("010-error-404.conf", types.ScopeSite, d.ErrorPageConf()))
 	_, stat := d.StatConf("smoke")
@@ -188,12 +184,11 @@ import {sites}/*/config/caddy.conf
 	must.NoError(t, os.MkdirAll(filepath.Join(sites, "smoke", "public", "admin"), 0755))
 	must.NoError(t, os.WriteFile(filepath.Join(sites, "smoke", "public", "admin", "index.html"), []byte("admin area"), 0644))
 	stoppedDir := newSite("stopped")
-	stopped, err := newStaticVhost(stoppedDir)
+	stopped, err := newBaseVhost(stoppedDir)
 	must.NoError(t, err)
 	must.NoError(t, stopped.SetListen([]types.Listen{{Address: "18081"}}))
 	must.NoError(t, stopped.SetServerName([]string{"localhost"}))
 	must.NoError(t, stopped.SetRoot(filepath.Join(sites, "stopped", "public")))
-	// 停用页要压过站点原有的重定向、认证与反代
 	must.NoError(t, stopped.SetRedirects([]types.Redirect{{Type: types.RedirectTypeURL, From: "/old", To: "/new", StatusCode: 302}}))
 	must.NoError(t, stopped.SetBasicAuth([]types.BasicAuth{{Path: "/admin", UserFile: htpasswd}}))
 	must.NoError(t, stopped.SetProxies([]types.Proxy{{Location: "^~ /api", Pass: "http://127.0.0.1:18090", Host: "$host"}}))
@@ -201,7 +196,6 @@ import {sites}/*/config/caddy.conf
 	must.NoError(t, stopped.Save())
 	must.NoError(t, os.WriteFile(filepath.Join(sites, "stopped", "public", "index.html"), []byte("must not be served"), 0644))
 
-	// 快照测试的全功能站点也交给真实 caddy 校验
 	golden.Build(t, d, root, "golden-", certPath, keyPath, goldenCustom)
 
 	mainPath := filepath.Join(root, "Caddyfile")

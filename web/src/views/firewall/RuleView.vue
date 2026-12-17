@@ -3,21 +3,29 @@ import { NDataTable, NFlex, NPopover, NRadioButton, NRadioGroup, NSpin, NTag } f
 import { useGettext } from 'vue3-gettext'
 
 import firewall from '@/api/panel/firewall'
-import AppButton from '@/components/system/AppButton.vue'
-import { useConfirm } from '@/components/system/composables/useConfirm'
-import { usePagedTable } from '@/components/system/composables/usePagedTable'
 import CreateModal from '@/views/firewall/CreateModal.vue'
+import { useFirewallOptions, useRuleTable } from '@/views/firewall/shared'
 
 const { $gettext } = useGettext()
-const { confirmDelete } = useConfirm()
+const { strategyOptions } = useFirewallOptions()
 const createModalShow = ref(false)
 const strategyUpdating = ref<Record<string, boolean>>({})
 
-const strategyOptions = [
-  { label: $gettext('Accept'), value: 'accept' },
-  { label: $gettext('Drop'), value: 'drop' },
-  { label: $gettext('Reject'), value: 'reject' },
-]
+const {
+  loading,
+  data,
+  page,
+  pageSize,
+  refresh,
+  pagination,
+  selectedRowKeys,
+  rowKey,
+  batchDelete,
+  protocolColumn,
+  familyColumn,
+  directionColumn,
+  actionColumn,
+} = useRuleTable((page, pageSize) => firewall.rules(page, pageSize), firewall.deleteRule)
 
 const handleStrategyUpdate = (row: any, strategy: string) => {
   if (row.strategy === strategy) return
@@ -35,7 +43,6 @@ const handleStrategyUpdate = (row: any, strategy: string) => {
     })
 }
 
-// 端口进程信息缓存
 const portUsageCache = ref<Record<string, any>>({})
 const portUsageLoading = ref<Record<string, boolean>>({})
 
@@ -52,7 +59,6 @@ const fetchPortUsage = async (port: number, protocol: string) => {
   }
 }
 
-// 使用中：点开看监听这个端口的进程
 const inUseTag = (row: any) => {
   const key = `${row.protocol}:${row.port_start}`
   return h(
@@ -120,7 +126,6 @@ const inUseTag = (row: any) => {
   )
 }
 
-// 端口转发：悬停看转发到哪里，目标地址为空时是转到本机的另一个端口
 const forwardTag = (forwards: any[]) =>
   h(
     NPopover,
@@ -144,40 +149,8 @@ const forwardTag = (forwards: any[]) =>
 
 const columns: any = [
   { type: 'selection', fixed: 'left' },
-  {
-    title: $gettext('Transport Protocol'),
-    key: 'protocol',
-    width: 150,
-    resizable: true,
-    ellipsis: { tooltip: true },
-    render(row: any): any {
-      return h(NTag, null, {
-        default: () => {
-          if (row.protocol !== '') {
-            return row.protocol
-          }
-          return $gettext('None')
-        },
-      })
-    },
-  },
-  {
-    title: $gettext('Network Protocol'),
-    key: 'family',
-    width: 150,
-    resizable: true,
-    ellipsis: { tooltip: true },
-    render(row: any): any {
-      return h(NTag, null, {
-        default: () => {
-          if (row.family !== '') {
-            return row.family
-          }
-          return $gettext('None')
-        },
-      })
-    },
-  },
+  protocolColumn,
+  familyColumn,
   {
     title: $gettext('Port'),
     key: 'port',
@@ -198,7 +171,7 @@ const columns: any = [
     render(row: any): any {
       const tags: VNode[] = []
       if (row.in_use) tags.push(inUseTag(row))
-      // 转发走的端口没有进程监听，单看监听会显示成未使用
+      // 转发的端口无进程监听，须单独标记
       if (row.forwards?.length) tags.push(forwardTag(row.forwards))
       if (tags.length === 0) {
         return h(NTag, { type: 'default' }, { default: () => $gettext('Not Used') })
@@ -251,31 +224,7 @@ const columns: any = [
       )
     },
   },
-  {
-    title: $gettext('Direction'),
-    key: 'direction',
-    width: 150,
-    render(row: any): any {
-      return h(
-        NTag,
-        {
-          type: row.direction === 'in' ? 'info' : 'default',
-        },
-        {
-          default: () => {
-            switch (row.direction) {
-              case 'in':
-                return $gettext('Inbound')
-              case 'out':
-                return $gettext('Outbound')
-              default:
-                return $gettext('Unknown')
-            }
-          },
-        },
-      )
-    },
-  },
+  directionColumn,
   {
     title: $gettext('Address'),
     key: 'address',
@@ -291,39 +240,12 @@ const columns: any = [
       })
     },
   },
-  {
-    title: $gettext('Actions'),
-    key: 'actions',
-    width: 200,
-    hideInExcel: true,
-    render(row: any) {
-      return h(
-        AppButton,
-        {
-          size: 'small',
-          type: 'error',
-          onClick: async () => {
-            const ok = await confirmDelete({
-              content: $gettext('Are you sure you want to delete?'),
-            })
-            if (ok) await handleDelete(row)
-          },
-        },
-        { default: () => $gettext('Delete') },
-      )
-    },
-  },
+  actionColumn,
 ]
 
-const { loading, data, page, pageSize, refresh, pagination } = usePagedTable((page, pageSize) =>
-  firewall.rules(page, pageSize),
-)
-
-const selectedRowKeys = ref<any>([])
 const importing = ref(false)
 
-// 端口未占用不代表出站或拒绝规则无用，只勾选入站放行规则
-// 后端 limit 校验上限 10000，规则总数超限时按 total 循环拉取所有分页
+// 后端 limit 上限为 10000
 const selectUnused = async () => {
   const unused: any[] = []
   let total = Infinity
@@ -340,13 +262,12 @@ const selectUnused = async () => {
       ),
     )
   }
-  selectedRowKeys.value = unused.map((row) => JSON.stringify(row))
+  selectedRowKeys.value = unused.map(rowKey)
   if (selectedRowKeys.value.length === 0) {
     window.$message.info($gettext('No inbound allow rules with unoccupied ports'))
   }
 }
 
-// 从 xlsx 导入规则
 const handleImport = ({ file }: any) => {
   const formData = new FormData()
   formData.append('file', file.file)
@@ -364,33 +285,6 @@ const handleImport = ({ file }: any) => {
     .onComplete(() => {
       importing.value = false
     })
-}
-
-const handleDelete = async (row: any) => {
-  await firewall.deleteRule(row)
-  refresh()
-  window.$message.success($gettext('Deleted successfully'))
-}
-
-const deleteSelected = async () => {
-  const promises = selectedRowKeys.value.map((key: any) => {
-    const rule = JSON.parse(key)
-    return firewall.deleteRule(rule)
-  })
-  await Promise.all(promises)
-
-  selectedRowKeys.value = []
-  refresh()
-  window.$message.success($gettext('Deleted successfully'))
-}
-
-// 未勾选时同步返回，避免删除按钮闪一下加载图标
-const batchDelete = () => {
-  if (selectedRowKeys.value.length === 0) {
-    window.$message.info($gettext('Please select rules to delete'))
-    return
-  }
-  return deleteSelected()
 }
 </script>
 
@@ -417,7 +311,7 @@ const batchDelete = () => {
       <n-button tag="a" :href="firewall.ruleExportUrl" target="_blank" ghost>
         {{ $gettext('Export') }}
       </n-button>
-      <!-- n-upload 默认占满整行,收窄避免按钮组换行 -->
+      <!-- n-upload 默认占满整行 -->
       <n-upload
         accept=".xlsx"
         :show-file-list="false"
@@ -439,7 +333,7 @@ const batchDelete = () => {
       :loading="loading"
       :columns="columns"
       :data="data"
-      :row-key="(row: any) => JSON.stringify(row)"
+      :row-key="rowKey"
       :pagination="pagination"
     />
   </n-flex>

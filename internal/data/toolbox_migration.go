@@ -23,7 +23,7 @@ import (
 	"github.com/acepanel/panel/v3/pkg/types"
 )
 
-// migrationAdapter 单个来源面板的 API 适配
+// migrationAdapter 来源面板的 API 适配
 type migrationAdapter interface {
 	Probe(ctx context.Context) (*types.MigrationSource, error)
 	Items(ctx context.Context) ([]types.MigrationItem, error)
@@ -34,11 +34,18 @@ type migrationAdapter interface {
 }
 
 type migrationSourceRepo struct {
-	t *gotext.Locale
+	t      *gotext.Locale
+	client *resty.Client
 }
 
 func NewMigrationSourceRepo(t *gotext.Locale) biz.MigrationSourceRepo {
-	return &migrationSourceRepo{t: t}
+	return &migrationSourceRepo{
+		t: t,
+		// 来源面板的会话 cookie 不能带进后续请求
+		client: resty.New().
+			SetCookieJar(nil).
+			SetTLSClientConfig(&tls.Config{InsecureSkipVerify: true}), //nolint:gosec
+	}
 }
 
 func (r *migrationSourceRepo) Probe(
@@ -116,24 +123,25 @@ func (r *migrationSourceRepo) Download(
 func (r *migrationSourceRepo) adapter(conn *request.ToolboxMigrationConnection) (migrationAdapter, error) {
 	switch conn.SourcePanel {
 	case "baota":
-		return &baotaAdapter{t: r.t, migrationClient: newBaotaClient(conn)}, nil
+		return &baotaAdapter{t: r.t, migrationClient: newBaotaClient(conn, r.client)}, nil
 	case "onepanel":
-		return &onePanelAdapter{t: r.t, migrationClient: newOnePanelClient(conn)}, nil
+		return &onePanelAdapter{t: r.t, migrationClient: newOnePanelClient(conn, r.client)}, nil
 	default:
 		return nil, errors.New(r.t.Get("unsupported source panel: %s", conn.SourcePanel))
 	}
 }
 
-// migrationClient 来源面板 HTTP 客户端，屏蔽两家面板的认证与响应格式差异
+// migrationClient 来源面板的 HTTP 客户端
 type migrationClient struct {
-	url string
+	client *resty.Client
+	url    string
 	// sign 为每个请求注入认证信息
 	sign func(*resty.Request)
-	// form 为真时以表单提交，否则提交 JSON
+	// form 为真时提交表单，为假时提交 JSON
 	form bool
 	// unwrap 从响应体中取出业务数据
 	unwrap func([]byte) (any, error)
-	// downloadPath 与 downloadParam 描述文件下载接口
+	// 文件下载接口的路径与参数名
 	downloadPath  string
 	downloadParam string
 }
@@ -143,17 +151,14 @@ func (c *migrationClient) call(ctx context.Context, method, path string, body ma
 	return c.callTimeout(ctx, method, path, body, 45*time.Second)
 }
 
-// callTimeout 按指定超时调用来源面板 API 并返回业务数据
+// callTimeout 同 call，可指定超时
 func (c *migrationClient) callTimeout(
 	ctx context.Context,
 	method, path string,
 	body map[string]any,
 	timeout time.Duration,
 ) (any, error) {
-	client := c.client(timeout)
-	defer func() { _ = client.Close() }()
-
-	req := client.R().SetContext(ctx)
+	req := c.client.R().SetContext(ctx).SetTimeout(timeout)
 	c.sign(req)
 	switch {
 	case method == http.MethodGet:
@@ -164,7 +169,7 @@ func (c *migrationClient) callTimeout(
 		req.SetBody(body)
 	}
 
-	resp, err := req.Execute(method, path)
+	resp, err := req.Execute(method, c.origin()+path)
 	if err != nil {
 		return nil, err
 	}
@@ -174,14 +179,10 @@ func (c *migrationClient) callTimeout(
 	return c.unwrap(resp.Bytes())
 }
 
-// download 下载来源面板上的文件
 func (c *migrationClient) download(ctx context.Context, remote, local string, progress types.MigrationProgress) error {
-	client := c.client(6 * time.Hour)
-	defer func() { _ = client.Close() }()
-
-	req := client.R().SetContext(ctx).SetResponseDoNotParse(true).SetQueryParam(c.downloadParam, remote)
+	req := c.client.R().SetContext(ctx).SetTimeout(6*time.Hour).SetResponseDoNotParse(true).SetQueryParam(c.downloadParam, remote)
 	c.sign(req)
-	resp, err := req.Get(c.downloadPath)
+	resp, err := req.Get(c.origin() + c.downloadPath)
 	if err != nil {
 		return err
 	}
@@ -209,14 +210,7 @@ func (c *migrationClient) download(ctx context.Context, remote, local string, pr
 	return err
 }
 
-func (c *migrationClient) client(timeout time.Duration) *resty.Client {
-	return resty.New().
-		SetBaseURL(c.origin()).
-		SetTLSClientConfig(&tls.Config{InsecureSkipVerify: true}). //nolint:gosec
-		SetTimeout(timeout)
-}
-
-// origin 去掉地址中的路径，两家面板的安全入口只拦登录页，接口都挂在根路径上
+// origin 去掉地址中的安全入口路径，API 都在根路径下
 func (c *migrationClient) origin() string {
 	address := strings.TrimRight(c.url, "/")
 	parsed, err := url.Parse(address)
@@ -239,7 +233,7 @@ func (c *migrationClient) rows(value any) []map[string]any {
 	})
 }
 
-// phpVersion 把 8.3、php-8.3.2、83 等写法统一转为面板使用的 83
+// phpVersion 把 8.3、php-8.3.2 等写法转为 83
 func (c *migrationClient) phpVersion(version string) uint {
 	digits := strings.Map(func(char rune) rune {
 		if char >= '0' && char <= '9' {

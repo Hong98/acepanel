@@ -5,7 +5,6 @@ import { useGettext } from 'vue3-gettext'
 import user from '@/api/panel/user'
 import bgImg from '@/assets/images/login_bg.webp'
 import logoImg from '@/assets/images/logo.svg'
-import { addDynamicRoutes } from '@/router'
 import { useThemeStore, useUserStore } from '@/stores'
 import { getLocal, removeLocal, setLocal } from '@/utils'
 import { rsaEncrypt } from '@/utils/encrypt'
@@ -48,17 +47,14 @@ const captchaID = ref('')
 const captchaImage = ref('')
 const captchaLoading = ref(false)
 
-// 通行密钥相关状态
 const passkeyAvailable = ref(false)
 const passkeyAttempting = ref(false)
 const passkeyFailed = ref(false)
 
 const logo = computed(() => themeStore.logo || logoImg)
 
-// 登录成功后的跳转
 const handleLoginSuccess = async () => {
   window.$notification?.success({ title: $gettext('Login successful!'), duration: 2500 })
-  await addDynamicRoutes()
   useRequest(user.info()).onSuccess(({ data }) => {
     userStore.set(data as any)
   })
@@ -71,18 +67,14 @@ const handleLoginSuccess = async () => {
   }
 }
 
-// 通行密钥登录
 const attemptPasskeyLogin = async () => {
   passkeyAttempting.value = true
   passkeyFailed.value = false
   try {
-    // 获取登录挑战
     const options = await user.passkeyBeginLogin()
 
-    // 调用浏览器 WebAuthn API
     const assertion = await startAuthentication({ optionsJSON: options.publicKey })
 
-    // 完成登录
     useRequest(user.passkeyFinishLogin(assertion))
       .onSuccess(async () => {
         await handleLoginSuccess()
@@ -98,9 +90,7 @@ const attemptPasskeyLogin = async () => {
   }
 }
 
-// 检查通行密钥可用性
 const checkPasskeyAvailable = async () => {
-  // 浏览器必须支持 WebAuthn 且处于安全上下文
   if (!window.isSecureContext || !browserSupportsWebAuthn()) {
     return
   }
@@ -116,7 +106,6 @@ const checkPasskeyAvailable = async () => {
   }
 }
 
-// 刷新验证码
 const refreshCaptcha = () => {
   if (captchaLoading.value) return
   captchaLoading.value = true
@@ -124,7 +113,7 @@ const refreshCaptcha = () => {
     .onSuccess(({ data }) => {
       captchaRequired.value = data.required
       captchaID.value = data.id || ''
-      captchaImage.value = 'data:image/png;base64,' + data.image || ''
+      captchaImage.value = data.image ? 'data:image/png;base64,' + data.image : ''
       loginInfo.value.captcha_code = ''
     })
     .onError(() => {
@@ -149,7 +138,7 @@ async function handleLogin() {
     return
   }
   logining.value = true
-  // 随机数只能用一次，每次登录都重新取公钥和随机数
+  // nonce 一次性有效，每次登录重新获取
   let key = ''
   let nonce = ''
   try {
@@ -180,7 +169,6 @@ async function handleLogin() {
       await handleLoginSuccess()
     })
     .onError(() => {
-      // 登录失败后刷新验证码状态
       refreshCaptcha()
     })
     .onComplete(() => {
@@ -204,7 +192,6 @@ const isTwoFA = () => {
 
 watch(isLogin, async () => {
   if (isLogin.value) {
-    await addDynamicRoutes()
     useRequest(user.info()).onSuccess(({ data }) => {
       userStore.set(data as any)
     })
@@ -232,14 +219,11 @@ onMounted(() => {
     class="bg-cover"
   >
     <div m-auto flex flex-col w-full items-center>
-      <!-- Logo -->
       <n-image :src="logo" preview-disabled mb-12 h-20 w-20 object-contain />
 
-      <!-- 登录卡片 -->
       <div px-7 py-8 rounded-lg bg-white max-w-95 w-full card-shadow class="dark:bg-dark">
         <h2 text-4xl font-600 mb-7 text-center>{{ themeStore.name }}</h2>
 
-        <!-- 通行密钥正在尝试中 -->
         <div v-if="passkeyAttempting" class="py-5 text-center">
           <n-spin size="large" />
           <p class="text-base text-gray-500 mt-3">
@@ -247,9 +231,7 @@ onMounted(() => {
           </p>
         </div>
 
-        <!-- 密码登录表单 -->
         <template v-else>
-          <!-- 通行密钥登录失败提示 -->
           <n-alert v-if="passkeyFailed" type="warning" class="mb-5" :bordered="false">
             {{ $gettext('Passkey login failed, please use username and password.') }}
           </n-alert>
@@ -320,7 +302,6 @@ onMounted(() => {
             </n-button>
           </form>
 
-          <!-- 手动触发通行密钥登录 -->
           <n-button
             v-if="passkeyAvailable"
             quaternary

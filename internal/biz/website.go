@@ -34,23 +34,28 @@ type Website struct {
 	Status    bool        `gorm:"not null;default:true" json:"status"`
 	Path      string      `gorm:"not null;default:''" json:"path"`
 	SSL       bool        `gorm:"not null;default:false" json:"ssl"`
-	CertID    uint        `gorm:"not null;index;default:0" json:"cert_id"`    // 部署的证书 ID
-	ProjectID uint        `gorm:"not null;index;default:0" json:"project_id"` // 绑定的项目 ID，0 表示未绑定
+	CertID    uint        `gorm:"not null;index;default:0" json:"cert_id"`
+	ProjectID uint        `gorm:"not null;index;default:0" json:"project_id"` // 0 为未绑定
 	Remark    string      `gorm:"not null;default:''" json:"remark"`
-	ExpireAt  *time.Time  `json:"expire_at"` // 到期时间，nil 表示不限时
+	ExpireAt  *time.Time  `json:"expire_at"` // nil 为不限时
 	CreatedAt time.Time   `json:"created_at"`
 	UpdatedAt time.Time   `json:"updated_at"`
 
-	CertExpire string   `gorm:"-:all" json:"cert_expire"` // 仅显示
-	PHP        uint     `gorm:"-:all" json:"php"`         // 仅显示
-	Domains    []string `gorm:"-:all" json:"domains"`     // 仅显示
+	CertExpire string   `gorm:"-:all" json:"cert_expire"`
+	PHP        uint     `gorm:"-:all" json:"php"`
+	Domains    []string `gorm:"-:all" json:"domains"`
 
 	Cert *Cert `gorm:"foreignKey:CertID" json:"cert"`
 }
 
 type WebsiteRepo interface {
 	GetRewrites() (map[string]string, error)
+	GetDefaultConfig() (*request.WebsiteDefaultConfig, error)
 	UpdateDefaultConfig(ctx context.Context, req *request.WebsiteDefaultConfig) error
+	// GetDefaultSite 返回 0 表示内置默认页
+	GetDefaultSite() (uint, error)
+	// UpdateDefaultSite id 为 0 时返回 nil
+	UpdateDefaultSite(ctx context.Context, id uint) (*Website, error)
 	Count() (int64, error)
 	Get(id uint) (*types.WebsiteSetting, error)
 	GetByName(name string) (*types.WebsiteSetting, error)
@@ -118,12 +123,33 @@ func (uc *WebsiteUsecase) GetRewrites() (map[string]string, error) {
 	return uc.repo.GetRewrites()
 }
 
+func (uc *WebsiteUsecase) GetDefaultConfig() (*request.WebsiteDefaultConfig, error) {
+	return uc.repo.GetDefaultConfig()
+}
+
 func (uc *WebsiteUsecase) UpdateDefaultConfig(ctx context.Context, req *request.WebsiteDefaultConfig) error {
 	if err := uc.repo.UpdateDefaultConfig(ctx, req); err != nil {
 		return err
 	}
 
 	uc.log.Info(uc.t.Get("website default config saved"), slog.String("type", OperationTypeWebsite), slog.Uint64("operator_id", OperatorID(ctx)), slog.Any("tls_versions", req.TLSVersions), slog.Bool("listen_ipv6", req.ListenIPv6), slog.Bool("custom_not_found", req.NotFound != ""))
+
+	return nil
+}
+
+// GetDefaultSite 返回 0 表示内置默认页
+func (uc *WebsiteUsecase) GetDefaultSite() (uint, error) {
+	return uc.repo.GetDefaultSite()
+}
+
+// UpdateDefaultSite 切换默认站点，0 为内置页
+func (uc *WebsiteUsecase) UpdateDefaultSite(ctx context.Context, id uint) error {
+	website, err := uc.repo.UpdateDefaultSite(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	uc.log.Info(uc.t.Get("website default site updated"), slog.String("type", OperationTypeWebsite), slog.Uint64("operator_id", OperatorID(ctx)), slog.Uint64("id", uint64(id)), slog.String("name", lo.FromPtr(website).Name))
 
 	return nil
 }
@@ -175,7 +201,6 @@ func (uc *WebsiteUsecase) Update(ctx context.Context, req *request.WebsiteUpdate
 		return err
 	}
 
-	// 记录日志
 	uc.log.Info(uc.t.Get("website updated"), slog.String("type", OperationTypeWebsite), slog.Uint64("operator_id", OperatorID(ctx)), slog.Uint64("id", uint64(req.ID)), slog.String("name", website.Name), slog.Any("domains", req.Domains), slog.String("path", req.Path), slog.String("root", req.Root), slog.Bool("ssl", req.SSL), slog.Uint64("php", uint64(req.PHP)))
 
 	return uc.repo.ReloadWebServer(ctx)
@@ -198,10 +223,9 @@ func (uc *WebsiteUsecase) Delete(ctx context.Context, req *request.WebsiteDelete
 		return err
 	}
 
-	// 删站是删文件、删库、删记录、reload 的连续破坏性动作，中途取消只会留下半删的站点
+	// 删除过程不随请求取消而中断
 	ctx = context.WithoutCancel(ctx)
 
-	// 清理防篡改规则
 	if req.Path && website.Path != "" {
 		if rules, listErr := uc.tamper.ListRules(); listErr == nil {
 			cleaned := filepath.Clean(website.Path)
@@ -216,12 +240,12 @@ func (uc *WebsiteUsecase) Delete(ctx context.Context, req *request.WebsiteDelete
 	_ = uc.repo.RemoveFiles(ctx, website.Name, req.Path)
 	if req.DB {
 		if mysql, err := uc.databaseServer.FindByName("local_mysql"); err == nil {
-			_ = uc.databaseUser.DeleteByNames(ctx, mysql.ID, []string{website.Name})
 			_ = uc.database.Delete(ctx, mysql.ID, website.Name)
+			_ = uc.databaseUser.DeleteByName(ctx, mysql.ID, website.Name)
 		}
 		if postgres, err := uc.databaseServer.FindByName("local_postgresql"); err == nil {
-			_ = uc.databaseUser.DeleteByNames(ctx, postgres.ID, []string{website.Name})
 			_ = uc.database.Delete(ctx, postgres.ID, website.Name)
+			_ = uc.databaseUser.DeleteByName(ctx, postgres.ID, website.Name)
 		}
 	}
 
@@ -229,13 +253,13 @@ func (uc *WebsiteUsecase) Delete(ctx context.Context, req *request.WebsiteDelete
 		return err
 	}
 
-	// 清理该站点在统计库中的全部数据
-	_ = uc.stat.DeleteBySite(website.Name)
-
-	// 记录日志
 	uc.log.Warn(uc.t.Get("website deleted"), slog.String("type", OperationTypeWebsite), slog.Uint64("operator_id", OperatorID(ctx)), slog.Uint64("id", uint64(req.ID)), slog.String("name", website.Name), slog.String("path", website.Path), slog.Bool("remove_path", req.Path), slog.Bool("remove_db", req.DB))
 
-	return uc.repo.ReloadWebServer(ctx)
+	// 统计须在 reload 之后清理
+	err = uc.repo.ReloadWebServer(ctx)
+	_ = uc.stat.DeleteBySite(website.Name)
+
+	return err
 }
 
 func (uc *WebsiteUsecase) UpdateRemark(ctx context.Context, id uint, remark string) error {
@@ -271,7 +295,7 @@ func (uc *WebsiteUsecase) Rebuild(ctx context.Context, website *Website) (bool, 
 	return uc.repo.Rebuild(ctx, website)
 }
 
-// RebuildPHPMyAdmin 按当前 Web 服务器重建 phpMyAdmin 的站点配置
+// RebuildPHPMyAdmin 按当前 Web 服务器重建配置
 func (uc *WebsiteUsecase) RebuildPHPMyAdmin() (bool, error) {
 	return uc.repo.RebuildPHPMyAdmin()
 }
@@ -318,7 +342,7 @@ func (uc *WebsiteUsecase) UpdateCert(ctx context.Context, req *request.WebsiteUp
 	return nil
 }
 
-// UpdateProject 绑定到项目，projectID 为 0 时解除绑定
+// UpdateProject projectID 为 0 时解绑
 func (uc *WebsiteUsecase) UpdateProject(ctx context.Context, id, projectID uint) error {
 	website, err := uc.repo.GetForDelete(id)
 	if err != nil {
@@ -333,7 +357,7 @@ func (uc *WebsiteUsecase) UpdateProject(ctx context.Context, id, projectID uint)
 	return nil
 }
 
-// ReleaseProject 处理项目删除后留下的网站：remove 为 true 时一并删除，否则解除绑定成为普通网站
+// ReleaseProject 删除或解绑项目下的网站
 func (uc *WebsiteUsecase) ReleaseProject(ctx context.Context, projectID uint, remove bool) error {
 	if !remove {
 		return uc.repo.UnbindProject(projectID)
@@ -366,17 +390,32 @@ func (uc *WebsiteUsecase) ObtainCert(ctx context.Context, id uint, dnsID uint) e
 		return errors.New(uc.t.Get("wildcard domains require DNS verification, please select a DNS provider"))
 	}
 
-	account, err := uc.certAccount.GetDefault(ctx, cast.ToUint(ctx.Value("user_id")))
-	if err != nil {
+	cert, err := uc.cert.GetByWebsite(website.ID)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
-
-	newCert, err := uc.cert.GetByWebsite(website.ID)
-	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+	var prevID uint
+	if err == nil {
+		prevID = cert.ID
+	}
+	// 只复用本站专属且可签发的证书
+	reuse := err == nil && cert.Type != "upload" && cert.Account != nil && len(cert.Websites) == 1
+	if reuse {
+		cert.Domains = website.Domains
+		// 前端不传 DNS 时沿用原验证方式
+		if dnsID != 0 {
+			cert.DNSID = dnsID
+		}
+		if err = uc.cert.Save(cert); err != nil {
 			return err
 		}
-		newCert, err = uc.cert.repo.Create(&request.CertCreate{
+	} else {
+		var account *CertAccount
+		if account, err = uc.certAccount.GetDefault(ctx, cast.ToUint(ctx.Value("user_id"))); err != nil {
+			return err
+		}
+		// HTTP 验证需要证书先绑定本站
+		cert, err = uc.cert.repo.Create(&request.CertCreate{
 			Type:        string(acme.KeyP384),
 			Domains:     website.Domains,
 			AutoRenewal: true,
@@ -388,26 +427,42 @@ func (uc *WebsiteUsecase) ObtainCert(ctx context.Context, id uint, dnsID uint) e
 			return err
 		}
 	}
-	newCert.Domains = website.Domains
-	newCert.DNSID = dnsID
-	if err = uc.cert.Save(newCert); err != nil {
+
+	if _, err = uc.cert.ObtainAutoWithProgressCallback(ctx, cert.ID, nil); err != nil {
+		if !reuse {
+			if discardErr := uc.discardCert(website.ID, cert.ID, prevID); discardErr != nil {
+				uc.log.Warn(uc.t.Get("failed to discard unissued website cert"), slog.String("type", OperationTypeWebsite), slog.Uint64("operator_id", OperatorID(ctx)), slog.Uint64("id", uint64(website.ID)), slog.Uint64("cert_id", uint64(cert.ID)), slog.Any("err", discardErr))
+			}
+		}
 		return err
 	}
 
-	_, err = uc.cert.ObtainAutoWithProgressCallback(ctx, newCert.ID, nil)
+	_, _, err = uc.cert.deploy(ctx, cert.ID, []uint{website.ID}, true)
+	return err
+}
+
+// discardCert 删除未签出的新证书并把网站绑回原证书
+func (uc *WebsiteUsecase) discardCert(websiteID, certID, prevID uint) error {
+	cert, err := uc.cert.repo.Get(certID)
 	if err != nil {
 		return err
 	}
-
-	_, _, err = uc.cert.deploy(ctx, newCert.ID, []uint{website.ID}, true)
-	return err
+	// 已签出的证书不能撤销
+	if cert.Cert != "" {
+		return nil
+	}
+	// 只还原仍绑定新证书的网站
+	if err = uc.cert.repo.RebindWebsite(websiteID, certID, prevID); err != nil {
+		return err
+	}
+	return uc.cert.repo.Delete(certID)
 }
 
 func (uc *WebsiteUsecase) createDatabase(ctx context.Context, req *request.WebsiteCreate) error {
 	name := "local_" + req.DBType
 	server, err := uc.databaseServer.FindByName(name)
 	if err != nil {
-		return errors.New(uc.t.Get("can't find %s database server, please add it first", name))
+		return errors.New(uc.t.Get("can't find %s database server, add it with the acepanel database add-server command", name))
 	}
 	return uc.database.Create(ctx, &request.DatabaseCreate{
 		ServerID:   server.ID,

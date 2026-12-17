@@ -2,15 +2,28 @@ package data
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 
-	lop "github.com/samber/lo/parallel"
 	"gorm.io/gorm"
 
 	"github.com/acepanel/panel/v3/internal/app"
 	"github.com/acepanel/panel/v3/internal/biz"
 	"github.com/acepanel/panel/v3/internal/request"
 	"github.com/acepanel/panel/v3/pkg/db"
+)
+
+var (
+	_ biz.DatabaseManager   = (*db.MySQL)(nil)
+	_ biz.DatabaseGranter   = (*db.MySQL)(nil)
+	_ biz.DatabaseManager   = (*db.Postgres)(nil)
+	_ biz.DatabaseOwner     = (*db.Postgres)(nil)
+	_ biz.DatabaseCommenter = (*db.Postgres)(nil)
+	_ biz.DatabaseManager   = (*db.ClickHouse)(nil)
+	_ biz.DatabaseGranter   = (*db.ClickHouse)(nil)
+	_ biz.DatabaseManager   = (*db.MongoDB)(nil)
+	_ biz.DatabaseGranter   = (*db.MongoDB)(nil)
 )
 
 type databaseServerRepo struct {
@@ -23,36 +36,21 @@ func NewDatabaseServerRepo(db *gorm.DB) biz.DatabaseServerRepo {
 	}
 }
 
-func (r *databaseServerRepo) List(
-	ctx context.Context,
-	page, limit uint,
-	typ string,
-) ([]*biz.DatabaseServer, int64, error) {
-	databaseServer := make([]*biz.DatabaseServer, 0)
+func (r *databaseServerRepo) List(page, limit uint) ([]*biz.DatabaseServer, int64, error) {
+	servers := make([]*biz.DatabaseServer, 0)
 	var total int64
-	query := r.db.Model(&biz.DatabaseServer{}).Order("id desc")
+	err := r.db.Model(&biz.DatabaseServer{}).Order("id desc").Count(&total).Offset(int((page - 1) * limit)).Limit(int(limit)).Find(&servers).Error
+	return servers, total, err
+}
+
+func (r *databaseServerRepo) All(typ string) ([]*biz.DatabaseServer, error) {
+	servers := make([]*biz.DatabaseServer, 0)
+	query := r.db.Order("id desc")
 	if typ != "" {
 		query = query.Where("type = ?", typ)
 	}
-	err := query.Count(&total).Offset(int((page - 1) * limit)).Limit(int(limit)).Find(&databaseServer).Error
-
-	// 并发探测
-	lop.ForEach(databaseServer, func(server *biz.DatabaseServer, _ int) {
-		r.CheckServer(ctx, server)
-	})
-
-	return databaseServer, total, err
-}
-
-func (r *databaseServerRepo) Get(ctx context.Context, id uint) (*biz.DatabaseServer, error) {
-	databaseServer, err := r.Find(id)
-	if err != nil {
-		return nil, err
-	}
-
-	r.CheckServer(ctx, databaseServer)
-
-	return databaseServer, nil
+	err := query.Find(&servers).Error
+	return servers, err
 }
 
 func (r *databaseServerRepo) Find(id uint) (*biz.DatabaseServer, error) {
@@ -73,12 +71,10 @@ func (r *databaseServerRepo) FindByName(name string) (*biz.DatabaseServer, error
 	return server, nil
 }
 
-// Create 创建服务器记录
 func (r *databaseServerRepo) Create(server *biz.DatabaseServer) error {
 	return r.db.Create(server).Error
 }
 
-// Save 保存服务器记录
 func (r *databaseServerRepo) Save(server *biz.DatabaseServer) error {
 	return r.db.Save(server).Error
 }
@@ -103,12 +99,12 @@ func (r *databaseServerRepo) UpdatePort(name string, port uint) error {
 }
 
 func (r *databaseServerRepo) Delete(id uint) error {
-	// 只删面板里的用户记录，不动数据库里的实际用户
-	if err := r.db.Where("server_id = ?", id).Delete(&biz.DatabaseUser{}).Error; err != nil {
-		return err
-	}
-
-	return r.db.Where("id = ?", id).Delete(&biz.DatabaseServer{}).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("server_id = ?", id).Delete(&biz.DatabaseUser{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ?", id).Delete(&biz.DatabaseServer{}).Error
+	})
 }
 
 // ListUsers 查询指定服务器的本地用户记录
@@ -121,94 +117,84 @@ func (r *databaseServerRepo) ListUsers(serverID uint) ([]*biz.DatabaseUser, erro
 	return users, nil
 }
 
-// CreateUser 创建同步用户记录
 func (r *databaseServerRepo) CreateUser(user *biz.DatabaseUser) error {
 	return r.db.Create(user).Error
 }
 
-// Operator 获取数据库操作句柄
-func (r *databaseServerRepo) Operator(ctx context.Context, server *biz.DatabaseServer) (db.Operator, error) {
-	return newOperator(ctx, server)
+// Manager 获取库与账号的管理句柄
+func (r *databaseServerRepo) Manager(ctx context.Context, server *biz.DatabaseServer) (biz.DatabaseManager, error) {
+	return newManager(ctx, server)
 }
 
-// CheckServer 检查服务器连接，ctx 取消时立即放弃探测
-func (r *databaseServerRepo) CheckServer(ctx context.Context, server *biz.DatabaseServer) bool {
+// CheckServer 建立一次连接以探测连通性
+func (r *databaseServerRepo) CheckServer(ctx context.Context, server *biz.DatabaseServer) error {
 	switch server.Type {
-	case biz.DatabaseTypeMysql, biz.DatabaseTypePostgresql, biz.DatabaseTypeClickHouse:
-		operator, err := newOperator(ctx, server)
-		if err == nil {
-			operator.Close()
-			server.Status = biz.DatabaseServerStatusValid
-			return true
-		}
 	case biz.DatabaseTypeRedis:
-		redis, err := db.NewRedis(ctx, server.Username, server.Password, fmt.Sprintf("%s:%d", server.Host, server.Port))
-		if err == nil {
-			redis.Close()
-			server.Status = biz.DatabaseServerStatusValid
-			return true
+		redis, err := db.NewRedis(ctx, server.Username, server.Password, server.Address())
+		if err != nil {
+			return err
 		}
-	case biz.DatabaseTypeMongoDB:
-		mongo, err := db.NewMongoDB(ctx, server.Username, server.Password, fmt.Sprintf("%s:%d", server.Host, server.Port))
-		if err == nil {
-			mongo.Close()
-			server.Status = biz.DatabaseServerStatusValid
-			return true
-		}
-	case biz.DatabaseTypeSQLite:
-		sqlite, err := db.NewSQLite(ctx, server.Host)
-		if err == nil {
-			sqlite.Close()
-			server.Status = biz.DatabaseServerStatusValid
-			return true
-		}
+		redis.Close()
 	case biz.DatabaseTypeElasticsearch:
-		es, err := db.NewElasticsearch(ctx, fmt.Sprintf("%s:%d", server.Host, server.Port), server.Username, server.Password)
-		if err == nil {
-			es.Close()
-			server.Status = biz.DatabaseServerStatusValid
-			return true
+		es, err := db.NewElasticsearch(ctx, server.Address(), server.Username, server.Password)
+		if err != nil {
+			return err
 		}
+		es.Close()
+	case biz.DatabaseTypeMongoDB:
+		return db.NewMongoDB(server.Username, server.Password, server.Address()).Ping(ctx)
+	case biz.DatabaseTypeSQLite:
+		// 打开不存在的路径会建出空库
+		info, err := os.Stat(server.Host)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", server.Host)
+		}
+	default:
+		manager, err := newManager(ctx, server)
+		if err != nil {
+			return err
+		}
+		manager.Close()
 	}
 
-	server.Status = biz.DatabaseServerStatusInvalid
-	return false
+	return nil
 }
 
-// newOperator 按服务器类型构建数据库操作句柄
-func newOperator(ctx context.Context, server *biz.DatabaseServer) (db.Operator, error) {
+// newManager 出错时须返回 nil 接口
+func newManager(ctx context.Context, server *biz.DatabaseServer) (biz.DatabaseManager, error) {
 	switch server.Type {
 	case biz.DatabaseTypeMysql:
-		return newMySQLOperator(ctx, server.Username, server.Password, server.Host, server.Port)
+		// skip-name-resolve 下 TCP 匹配不到 root@localhost
+		if server.Name == "local_mysql" {
+			if sock := db.MySQLSocket(app.Root); sock != "" {
+				if mysql, err := db.NewMySQL(ctx, server.Username, server.Password, sock, "unix"); err == nil {
+					return mysql, nil
+				}
+			}
+		}
+		mysql, err := db.NewMySQL(ctx, server.Username, server.Password, server.Address())
+		if err != nil {
+			return nil, err
+		}
+		return mysql, nil
 	case biz.DatabaseTypePostgresql:
-		return db.NewPostgres(ctx, server.Username, server.Password, server.Host, server.Port)
+		postgres, err := db.NewPostgres(ctx, server.Username, server.Password, server.Host, server.Port)
+		if err != nil {
+			return nil, err
+		}
+		return postgres, nil
 	case biz.DatabaseTypeClickHouse:
-		clickhouse, err := db.NewClickHouse(ctx, server.Username, server.Password, fmt.Sprintf("%s:%d", server.Host, server.Port))
+		clickhouse, err := db.NewClickHouse(ctx, server.Username, server.Password, server.Address())
 		if err != nil {
 			return nil, err
 		}
 		return clickhouse, nil
+	case biz.DatabaseTypeMongoDB:
+		return db.NewMongoDB(server.Username, server.Password, server.Address()), nil
 	default:
-		return nil, fmt.Errorf("unsupported database type: %s", server.Type)
+		return nil, fmt.Errorf("database type %s: %w", server.Type, errors.ErrUnsupported)
 	}
-}
-
-// newMySQLOperator 构建 MySQL 操作句柄
-// 本地 MySQL 优先使用 unix socket 连接：开启 skip-name-resolve 后 TCP 127.0.0.1 无法反解为 localhost，默认的 root@localhost 账户会匹配失败
-func newMySQLOperator(ctx context.Context, username, password, host string, port uint) (db.Operator, error) {
-	if sock := localMySQLSocket(host); sock != "" {
-		if mysql, err := db.NewMySQL(ctx, username, password, sock, "unix"); err == nil {
-			return mysql, nil
-		}
-	}
-
-	return db.NewMySQL(ctx, username, password, fmt.Sprintf("%s:%d", host, port))
-}
-
-// localMySQLSocket 返回本地 MySQL 的 unix socket 路径，非本地或未探测到返回空
-func localMySQLSocket(host string) string {
-	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
-		return ""
-	}
-	return db.MySQLSocket(app.Root)
 }

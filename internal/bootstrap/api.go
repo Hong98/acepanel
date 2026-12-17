@@ -10,5 +10,5 @@ func NewAPI(conf *config.Config) *api.API {
 	if conf.App.APIEndpoint != "" {
 		return api.NewAPI(app.Version, conf.App.Locale, "https://"+conf.App.APIEndpoint)
 	}
-	return api.NewAPI(app.Version, conf.App.Locale)
+	return api.NewAPI(app.Version, conf.App.Locale, "")
 }

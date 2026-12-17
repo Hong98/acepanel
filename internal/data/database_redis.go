@@ -3,7 +3,6 @@ package data
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/leonelquinteros/gotext"
 	"gorm.io/gorm"
@@ -32,7 +31,7 @@ func (r *databaseRedisRepo) Databases(ctx context.Context, req *request.Database
 	}
 	defer client.Close()
 
-	return client.Database()
+	return client.DatabaseCount()
 }
 
 func (r *databaseRedisRepo) Data(ctx context.Context, req *request.DatabaseRedisData) ([]db.RedisKV, int, error) {
@@ -110,7 +109,6 @@ func (r *databaseRedisRepo) Clear(ctx context.Context, req *request.DatabaseRedi
 	return client.Clear()
 }
 
-// getClient 根据服务器 ID 创建 Redis 客户端并选择指定数据库
 func (r *databaseRedisRepo) getClient(ctx context.Context, serverID uint, dbIndex int) (*db.Redis, error) {
 	server := new(biz.DatabaseServer)
 	if err := r.orm.Where("id = ?", serverID).First(server).Error; err != nil {
@@ -120,7 +118,7 @@ func (r *databaseRedisRepo) getClient(ctx context.Context, serverID uint, dbInde
 		return nil, errors.New(r.t.Get("server is not Redis type"))
 	}
 
-	client, err := db.NewRedis(ctx, server.Username, server.Password, fmt.Sprintf("%s:%d", server.Host, server.Port))
+	client, err := db.NewRedis(ctx, server.Username, server.Password, server.Address())
 	if err != nil {
 		return nil, errors.New(r.t.Get("failed to connect to Redis: %v", err))
 	}

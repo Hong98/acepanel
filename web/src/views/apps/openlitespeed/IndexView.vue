@@ -23,18 +23,18 @@ const { data: realIP } = useRequest(openlitespeed.realIP, {
   initialData: { enabled: false, trusted: [] },
 })
 
-// 可信代理列表，多行文本与数组双向转换
+// 空行留到保存时清理，输入时过滤会吞掉回车
 const realIPTrusted = computed({
   get: () => (realIP.value.trusted ?? []).join('\n'),
   set: (value: string) => {
-    realIP.value.trusted = value
-      .split('\n')
-      .map((line: string) => line.trim())
-      .filter((line: string) => line !== '')
+    realIP.value.trusted = value.split('\n')
   },
 })
 
 const handleSaveRealIP = async () => {
+  realIP.value.trusted = (realIP.value.trusted ?? [])
+    .map((line: string) => line.trim())
+    .filter((line: string) => line !== '')
   await openlitespeed.setRealIP(realIP.value)
   window.$message.success($gettext('Saved successfully'))
 }

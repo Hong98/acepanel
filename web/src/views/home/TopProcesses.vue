@@ -33,7 +33,7 @@ const show = async () => {
   visible.value = true
 }
 
-// 收起时不能返回 Promise，否则按钮会闪一下加载图标
+// 收起时不返回 Promise，避免按钮闪现加载图标
 const toggle = () => {
   if (!visible.value) return show()
   visible.value = false
@@ -80,4 +80,5 @@ const toggle = () => {
       </tr>
     </tbody>
   </n-table>
+  <n-empty v-else-if="visible" size="small" class="mt-2" />
 </template>

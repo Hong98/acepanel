@@ -5,12 +5,10 @@
 package biz
 
 import (
-	"context"
 	"sync"
 
 	"github.com/acepanel/panel/v3/internal/biz"
 	"github.com/acepanel/panel/v3/internal/request"
-	"github.com/acepanel/panel/v3/pkg/db"
 )
 
 // Ensure that DatabaseUserRepo does implement biz.DatabaseUserRepo.
@@ -26,23 +24,14 @@ var _ biz.DatabaseUserRepo = &DatabaseUserRepo{}
 //			DeleteByIDFunc: func(id uint) error {
 //				panic("mock out the DeleteByID method")
 //			},
-//			DeleteByServerNamesFunc: func(serverID uint, names []string) error {
-//				panic("mock out the DeleteByServerNames method")
-//			},
 //			FindFunc: func(id uint) (*biz.DatabaseUser, error) {
 //				panic("mock out the Find method")
 //			},
-//			GetFunc: func(ctx context.Context, id uint) (*biz.DatabaseUser, error) {
-//				panic("mock out the Get method")
-//			},
-//			ListFunc: func(ctx context.Context, page uint, limit uint, typ string) ([]*biz.DatabaseUser, int64, error) {
+//			ListFunc: func(page uint, limit uint) ([]*biz.DatabaseUser, int64, error) {
 //				panic("mock out the List method")
 //			},
 //			ListByNamesFunc: func(serverID uint, names []string) ([]*biz.DatabaseUser, error) {
 //				panic("mock out the ListByNames method")
-//			},
-//			OperatorFunc: func(ctx context.Context, server *biz.DatabaseServer) (db.Operator, error) {
-//				panic("mock out the Operator method")
 //			},
 //			SaveFunc: func(user *biz.DatabaseUser) error {
 //				panic("mock out the Save method")
@@ -63,23 +52,14 @@ type DatabaseUserRepo struct {
 	// DeleteByIDFunc mocks the DeleteByID method.
 	DeleteByIDFunc func(id uint) error
 
-	// DeleteByServerNamesFunc mocks the DeleteByServerNames method.
-	DeleteByServerNamesFunc func(serverID uint, names []string) error
-
 	// FindFunc mocks the Find method.
 	FindFunc func(id uint) (*biz.DatabaseUser, error)
 
-	// GetFunc mocks the Get method.
-	GetFunc func(ctx context.Context, id uint) (*biz.DatabaseUser, error)
-
 	// ListFunc mocks the List method.
-	ListFunc func(ctx context.Context, page uint, limit uint, typ string) ([]*biz.DatabaseUser, int64, error)
+	ListFunc func(page uint, limit uint) ([]*biz.DatabaseUser, int64, error)
 
 	// ListByNamesFunc mocks the ListByNames method.
 	ListByNamesFunc func(serverID uint, names []string) ([]*biz.DatabaseUser, error)
-
-	// OperatorFunc mocks the Operator method.
-	OperatorFunc func(ctx context.Context, server *biz.DatabaseServer) (db.Operator, error)
 
 	// SaveFunc mocks the Save method.
 	SaveFunc func(user *biz.DatabaseUser) error
@@ -97,35 +77,17 @@ type DatabaseUserRepo struct {
 			// ID is the id argument value.
 			ID uint
 		}
-		// DeleteByServerNames holds details about calls to the DeleteByServerNames method.
-		DeleteByServerNames []struct {
-			// ServerID is the serverID argument value.
-			ServerID uint
-			// Names is the names argument value.
-			Names []string
-		}
 		// Find holds details about calls to the Find method.
 		Find []struct {
 			// ID is the id argument value.
 			ID uint
 		}
-		// Get holds details about calls to the Get method.
-		Get []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// ID is the id argument value.
-			ID uint
-		}
 		// List holds details about calls to the List method.
 		List []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
 			// Page is the page argument value.
 			Page uint
 			// Limit is the limit argument value.
 			Limit uint
-			// Typ is the typ argument value.
-			Typ string
 		}
 		// ListByNames holds details about calls to the ListByNames method.
 		ListByNames []struct {
@@ -133,13 +95,6 @@ type DatabaseUserRepo struct {
 			ServerID uint
 			// Names is the names argument value.
 			Names []string
-		}
-		// Operator holds details about calls to the Operator method.
-		Operator []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Server is the server argument value.
-			Server *biz.DatabaseServer
 		}
 		// Save holds details about calls to the Save method.
 		Save []struct {
@@ -157,16 +112,13 @@ type DatabaseUserRepo struct {
 			User *biz.DatabaseUser
 		}
 	}
-	lockDeleteByID          sync.RWMutex
-	lockDeleteByServerNames sync.RWMutex
-	lockFind                sync.RWMutex
-	lockGet                 sync.RWMutex
-	lockList                sync.RWMutex
-	lockListByNames         sync.RWMutex
-	lockOperator            sync.RWMutex
-	lockSave                sync.RWMutex
-	lockUpdateRemark        sync.RWMutex
-	lockUpsert              sync.RWMutex
+	lockDeleteByID   sync.RWMutex
+	lockFind         sync.RWMutex
+	lockList         sync.RWMutex
+	lockListByNames  sync.RWMutex
+	lockSave         sync.RWMutex
+	lockUpdateRemark sync.RWMutex
+	lockUpsert       sync.RWMutex
 }
 
 // DeleteByID calls DeleteByIDFunc.
@@ -198,42 +150,6 @@ func (mock *DatabaseUserRepo) DeleteByIDCalls() []struct {
 	mock.lockDeleteByID.RLock()
 	calls = mock.calls.DeleteByID
 	mock.lockDeleteByID.RUnlock()
-	return calls
-}
-
-// DeleteByServerNames calls DeleteByServerNamesFunc.
-func (mock *DatabaseUserRepo) DeleteByServerNames(serverID uint, names []string) error {
-	if mock.DeleteByServerNamesFunc == nil {
-		panic("DatabaseUserRepo.DeleteByServerNamesFunc: method is nil but DatabaseUserRepo.DeleteByServerNames was just called")
-	}
-	callInfo := struct {
-		ServerID uint
-		Names    []string
-	}{
-		ServerID: serverID,
-		Names:    names,
-	}
-	mock.lockDeleteByServerNames.Lock()
-	mock.calls.DeleteByServerNames = append(mock.calls.DeleteByServerNames, callInfo)
-	mock.lockDeleteByServerNames.Unlock()
-	return mock.DeleteByServerNamesFunc(serverID, names)
-}
-
-// DeleteByServerNamesCalls gets all the calls that were made to DeleteByServerNames.
-// Check the length with:
-//
-//	len(mockedDatabaseUserRepo.DeleteByServerNamesCalls())
-func (mock *DatabaseUserRepo) DeleteByServerNamesCalls() []struct {
-	ServerID uint
-	Names    []string
-} {
-	var calls []struct {
-		ServerID uint
-		Names    []string
-	}
-	mock.lockDeleteByServerNames.RLock()
-	calls = mock.calls.DeleteByServerNames
-	mock.lockDeleteByServerNames.RUnlock()
 	return calls
 }
 
@@ -269,62 +185,22 @@ func (mock *DatabaseUserRepo) FindCalls() []struct {
 	return calls
 }
 
-// Get calls GetFunc.
-func (mock *DatabaseUserRepo) Get(ctx context.Context, id uint) (*biz.DatabaseUser, error) {
-	if mock.GetFunc == nil {
-		panic("DatabaseUserRepo.GetFunc: method is nil but DatabaseUserRepo.Get was just called")
-	}
-	callInfo := struct {
-		Ctx context.Context
-		ID  uint
-	}{
-		Ctx: ctx,
-		ID:  id,
-	}
-	mock.lockGet.Lock()
-	mock.calls.Get = append(mock.calls.Get, callInfo)
-	mock.lockGet.Unlock()
-	return mock.GetFunc(ctx, id)
-}
-
-// GetCalls gets all the calls that were made to Get.
-// Check the length with:
-//
-//	len(mockedDatabaseUserRepo.GetCalls())
-func (mock *DatabaseUserRepo) GetCalls() []struct {
-	Ctx context.Context
-	ID  uint
-} {
-	var calls []struct {
-		Ctx context.Context
-		ID  uint
-	}
-	mock.lockGet.RLock()
-	calls = mock.calls.Get
-	mock.lockGet.RUnlock()
-	return calls
-}
-
 // List calls ListFunc.
-func (mock *DatabaseUserRepo) List(ctx context.Context, page uint, limit uint, typ string) ([]*biz.DatabaseUser, int64, error) {
+func (mock *DatabaseUserRepo) List(page uint, limit uint) ([]*biz.DatabaseUser, int64, error) {
 	if mock.ListFunc == nil {
 		panic("DatabaseUserRepo.ListFunc: method is nil but DatabaseUserRepo.List was just called")
 	}
 	callInfo := struct {
-		Ctx   context.Context
 		Page  uint
 		Limit uint
-		Typ   string
 	}{
-		Ctx:   ctx,
 		Page:  page,
 		Limit: limit,
-		Typ:   typ,
 	}
 	mock.lockList.Lock()
 	mock.calls.List = append(mock.calls.List, callInfo)
 	mock.lockList.Unlock()
-	return mock.ListFunc(ctx, page, limit, typ)
+	return mock.ListFunc(page, limit)
 }
 
 // ListCalls gets all the calls that were made to List.
@@ -332,16 +208,12 @@ func (mock *DatabaseUserRepo) List(ctx context.Context, page uint, limit uint, t
 //
 //	len(mockedDatabaseUserRepo.ListCalls())
 func (mock *DatabaseUserRepo) ListCalls() []struct {
-	Ctx   context.Context
 	Page  uint
 	Limit uint
-	Typ   string
 } {
 	var calls []struct {
-		Ctx   context.Context
 		Page  uint
 		Limit uint
-		Typ   string
 	}
 	mock.lockList.RLock()
 	calls = mock.calls.List
@@ -382,42 +254,6 @@ func (mock *DatabaseUserRepo) ListByNamesCalls() []struct {
 	mock.lockListByNames.RLock()
 	calls = mock.calls.ListByNames
 	mock.lockListByNames.RUnlock()
-	return calls
-}
-
-// Operator calls OperatorFunc.
-func (mock *DatabaseUserRepo) Operator(ctx context.Context, server *biz.DatabaseServer) (db.Operator, error) {
-	if mock.OperatorFunc == nil {
-		panic("DatabaseUserRepo.OperatorFunc: method is nil but DatabaseUserRepo.Operator was just called")
-	}
-	callInfo := struct {
-		Ctx    context.Context
-		Server *biz.DatabaseServer
-	}{
-		Ctx:    ctx,
-		Server: server,
-	}
-	mock.lockOperator.Lock()
-	mock.calls.Operator = append(mock.calls.Operator, callInfo)
-	mock.lockOperator.Unlock()
-	return mock.OperatorFunc(ctx, server)
-}
-
-// OperatorCalls gets all the calls that were made to Operator.
-// Check the length with:
-//
-//	len(mockedDatabaseUserRepo.OperatorCalls())
-func (mock *DatabaseUserRepo) OperatorCalls() []struct {
-	Ctx    context.Context
-	Server *biz.DatabaseServer
-} {
-	var calls []struct {
-		Ctx    context.Context
-		Server *biz.DatabaseServer
-	}
-	mock.lockOperator.RLock()
-	calls = mock.calls.Operator
-	mock.lockOperator.RUnlock()
 	return calls
 }
 

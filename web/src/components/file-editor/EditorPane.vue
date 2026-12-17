@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import type * as Monaco from 'monaco-editor'
-import { NButton, NFlex, useThemeVars } from 'naive-ui'
-import { h } from 'vue'
+import { useThemeVars } from 'naive-ui'
 import { useGettext } from 'vue3-gettext'
 
 import { useEditorOps } from '@/components/file-editor/composables/useEditorOps'
-import AppButton from '@/components/system/AppButton.vue'
 import type { EditorSettings, EditorTab } from '@/stores'
 import { useEditorStore, useThemeStore } from '@/stores'
 import { getMonaco } from '@/utils/monaco'
@@ -13,13 +11,9 @@ import { getEditorTheme } from '@/utils/monaco/theme'
 
 const { $gettext } = useGettext()
 const editorStore = useEditorStore()
-const { saveTab } = useEditorOps()
+const { confirmUnsaved } = useEditorOps()
 const themeStore = useThemeStore()
 const themeVars = useThemeVars()
-
-const props = defineProps<{
-  readOnly?: boolean
-}>()
 
 const containerRef = ref<HTMLDivElement>()
 const editorRef = shallowRef<Monaco.editor.IStandaloneCodeEditor>()
@@ -27,31 +21,26 @@ const monacoRef = shallowRef<typeof Monaco>()
 const editorReady = ref(false)
 const tabsContainerRef = ref<HTMLDivElement>()
 
-// 每个 tab 拥有独立的 Monaco model，切换 tab 通过 setModel 而非 setValue
-// 消除单一 model 时因异步事件与 activeTabPath 错位导致的内容/回写污染
+// 每个 tab 独立的 Monaco model，切换时用 setModel
 const models = new Map<string, Monaco.editor.ITextModel>()
 const viewStates = new Map<string, Monaco.editor.ICodeEditorViewState | null>()
 let currentPath: string | null = null
 
-// 标签页滚轮横向滚动
 function handleTabsWheel(e: WheelEvent) {
   if (tabsContainerRef.value) {
     tabsContainerRef.value.scrollLeft += e.deltaY
   }
 }
 
-// 编辑器设置到 Monaco 选项的映射
 function toMonacoOptions(
   settings: EditorSettings,
 ): Monaco.editor.IEditorOptions & Monaco.editor.IGlobalEditorOptions {
   return {
-    // Basic settings
     tabSize: settings.tabSize,
     insertSpaces: settings.insertSpaces,
     wordWrap: settings.wordWrap,
     fontSize: settings.fontSize,
     minimap: { enabled: settings.minimap },
-    // Display settings
     lineNumbers: settings.lineNumbers,
     renderWhitespace: settings.renderWhitespace,
     bracketPairColorization: { enabled: settings.bracketPairColorization },
@@ -60,18 +49,15 @@ function toMonacoOptions(
       bracketPairs: settings.guides,
     },
     folding: settings.folding,
-    // Cursor settings
     cursorStyle: settings.cursorStyle,
     cursorBlinking: settings.cursorBlinking,
     smoothScrolling: settings.smoothScrolling,
-    // Behavior settings
     mouseWheelZoom: settings.mouseWheelZoom,
     formatOnPaste: settings.formatOnPaste,
     formatOnType: settings.formatOnType,
   }
 }
 
-// 获取或创建 tab 对应的 model
 function ensureModel(tab: EditorTab): Monaco.editor.ITextModel {
   const monaco = monacoRef.value!
   const existing = models.get(tab.path)
@@ -94,7 +80,6 @@ function ensureModel(tab: EditorTab): Monaco.editor.ITextModel {
   return model
 }
 
-// 释放 model 及其视图状态
 function disposeModel(path: string) {
   const model = models.get(path)
   if (model && !model.isDisposed()) model.dispose()
@@ -103,7 +88,6 @@ function disposeModel(path: string) {
   if (currentPath === path) currentPath = null
 }
 
-// 切换 editor 显示的 model，同时保存/恢复视图状态
 function applyActiveTab() {
   if (!editorRef.value || !monacoRef.value) return
 
@@ -130,7 +114,6 @@ function applyActiveTab() {
   monacoRef.value.editor.setTheme(getEditorTheme(tab.language, themeStore.darkMode))
 }
 
-// 初始化编辑器
 async function initEditor() {
   const monaco = await getMonaco(themeStore.locale)
   // 加载期间组件可能已卸载
@@ -139,12 +122,10 @@ async function initEditor() {
 
   editorRef.value = monaco.editor.create(containerRef.value, {
     theme: getEditorTheme(editorStore.activeTab?.language ?? '', themeStore.darkMode),
-    readOnly: props.readOnly,
     automaticLayout: true,
     ...toMonacoOptions(editorStore.settings),
   })
 
-  // 监听光标位置变化
   editorRef.value.onDidChangeCursorPosition((e) => {
     if (!editorStore.activeTab) return
     editorStore.updateCursor(editorStore.activeTab.path, e.position.lineNumber, e.position.column)
@@ -154,73 +135,28 @@ async function initEditor() {
   applyActiveTab()
 }
 
-// 关闭标签页
-function handleCloseTab(path: string, e: MouseEvent) {
-  e.stopPropagation()
-  const tab = editorStore.tabs.find((t) => t.path === path)
-  if (tab?.modified) {
-    // 保存期间不能再选其它项或按 Esc 关闭，否则保存成功后仍会关掉用户选择保留的标签页
-    const saving = ref(false)
-    const d = window.$dialog.warning({
-      title: $gettext('Unsaved Changes'),
-      content: $gettext('This file has unsaved changes. Are you sure you want to close it?'),
-      closable: false,
-      maskClosable: false,
-      action: () =>
-        h(NFlex, { justify: 'end' }, () => [
-          h(
-            NButton,
-            {
-              disabled: saving.value,
-              onClick: () => {
-                d.destroy() // 返回，不关闭标签页
-              },
-            },
-            () => $gettext('Go Back'),
-          ),
-          h(
-            NButton,
-            {
-              type: 'warning',
-              disabled: saving.value,
-              onClick: () => {
-                d.destroy()
-                editorStore.closeTab(path) // 放弃更改，关闭标签页
-              },
-            },
-            () => $gettext('Discard'),
-          ),
-          h(
-            AppButton,
-            {
-              type: 'primary',
-              onClick: async () => {
-                saving.value = true
-                d.closeOnEsc = false
-                if (await saveTab(tab.path)) {
-                  window.$message.success($gettext('Saved successfully'))
-                  d.destroy()
-                  editorStore.closeTab(path) // 保存成功，关闭标签页
-                } else {
-                  d.destroy() // 保存失败，不关闭标签页
-                }
-              },
-            },
-            () => $gettext('Save'),
-          ),
-        ]),
-    })
-  } else {
+async function handleCloseTab(path: string) {
+  if (
+    await confirmUnsaved(
+      [path],
+      $gettext('This file has unsaved changes. Are you sure you want to close it?'),
+    )
+  ) {
     editorStore.closeTab(path)
   }
 }
 
-// 切换标签页
+function confirmClose(paths: string[]) {
+  return confirmUnsaved(
+    paths,
+    $gettext('You have unsaved changes. Do you want to save them before closing?'),
+  )
+}
+
 function handleSwitchTab(path: string) {
   editorStore.switchTab(path)
 }
 
-// 拖拽排序
 const dragIndex = ref<number | null>(null)
 const dragOverIndex = ref<number | null>(null)
 
@@ -244,7 +180,7 @@ function handleDragOver(e: DragEvent, index: number) {
 }
 
 function handleDragLeave(e: DragEvent) {
-  // 检查是否离开了整个 tabs 容器，而不是在标签页之间移动
+  // 仅在离开整个 tabs 容器时清除
   const relatedTarget = e.relatedTarget as HTMLElement | null
   if (!relatedTarget || !tabsContainerRef.value?.contains(relatedTarget)) {
     dragOverIndex.value = null
@@ -265,7 +201,6 @@ function handleDragEnd() {
   dragOverIndex.value = null
 }
 
-// 尾部放置区域的拖拽处理
 function handleDragOverEnd(e: DragEvent) {
   e.preventDefault()
   if (e.dataTransfer) {
@@ -280,14 +215,12 @@ function handleDragOverEnd(e: DragEvent) {
 function handleDropEnd(e: DragEvent) {
   e.preventDefault()
   if (dragIndex.value !== null && dragIndex.value !== editorStore.tabs.length - 1) {
-    // 移动到最后
     editorStore.reorderTabs(dragIndex.value, editorStore.tabs.length - 1)
   }
   dragIndex.value = null
   dragOverIndex.value = null
 }
 
-// 右键菜单
 const contextMenuOptions = computed(() => [
   {
     label: $gettext('Close'),
@@ -320,17 +253,22 @@ function handleContextMenu(e: MouseEvent, path: string) {
   showContextMenu.value = true
 }
 
-function handleContextMenuSelect(key: string) {
+async function handleContextMenuSelect(key: string) {
   showContextMenu.value = false
+  const path = contextMenuPath.value
   switch (key) {
     case 'close':
-      handleCloseTab(contextMenuPath.value, new MouseEvent('click'))
+      await handleCloseTab(path)
       break
     case 'closeOthers':
-      editorStore.closeOtherTabs(contextMenuPath.value)
+      if (await confirmClose(editorStore.tabs.filter((t) => t.path !== path).map((t) => t.path))) {
+        editorStore.closeOtherTabs(path)
+      }
       break
     case 'closeAll':
-      editorStore.closeAllTabs()
+      if (await confirmClose(editorStore.tabs.map((t) => t.path))) {
+        editorStore.closeAllTabs()
+      }
       break
     case 'closeSaved':
       editorStore.closeSavedTabs()
@@ -342,7 +280,6 @@ function handleClickOutside() {
   showContextMenu.value = false
 }
 
-// 监听当前标签页变化
 watch(
   () => editorStore.activeTabPath,
   () => {
@@ -350,7 +287,6 @@ watch(
   },
 )
 
-// 监听语言变化（用户手动切换语言时更新对应 model）
 watch(
   () => editorStore.activeTab?.language,
   (newLanguage) => {
@@ -366,7 +302,6 @@ watch(
   },
 )
 
-// 监听行分隔符变化（用户手动切换行分隔符时更新对应 model）
 watch(
   () => editorStore.activeTab?.lineEnding,
   (newLineEnding) => {
@@ -383,7 +318,7 @@ watch(
   },
 )
 
-// 监听当前标签页内容变化（reloadFile 等外部更新时同步到 model）
+// 把 reloadFile 等外部更新同步到 model
 watch(
   () => editorStore.activeTab?.content,
   (newContent) => {
@@ -397,7 +332,6 @@ watch(
   },
 )
 
-// 监听 tabs 列表变化
 watch(
   () => editorStore.tabs.map((t) => t.path).join('|'),
   () => {
@@ -408,7 +342,6 @@ watch(
   },
 )
 
-// 监听主题变化
 watch(
   () => themeStore.darkMode,
   (dark) => {
@@ -417,7 +350,6 @@ watch(
   },
 )
 
-// 监听编辑器设置变化
 watch(
   () => editorStore.settings,
   (settings) => {
@@ -440,16 +372,13 @@ onBeforeUnmount(() => {
   currentPath = null
 })
 
-// 暴露方法
 defineExpose({
   getEditor: () => editorRef.value,
-  focus: () => editorRef.value?.focus(),
 })
 </script>
 
 <template>
   <div class="editor-pane">
-    <!-- 标签页栏 -->
     <div class="tabs-bar" v-if="editorStore.tabs.length > 0">
       <div ref="tabsContainerRef" class="tabs-container" @wheel.prevent="handleTabsWheel">
         <div
@@ -474,18 +403,12 @@ defineExpose({
             {{ tab.name }}
             <span v-if="tab.modified" class="modified-dot">●</span>
           </span>
-          <n-button
-            quaternary
-            size="tiny"
-            class="close-btn"
-            @click="handleCloseTab(tab.path, $event)"
-          >
+          <n-button quaternary size="tiny" class="close-btn" @click.stop="handleCloseTab(tab.path)">
             <template #icon>
               <i-mdi-close />
             </template>
           </n-button>
         </div>
-        <!-- 尾部放置区域，用于拖拽到最后 -->
         <div
           v-if="dragIndex !== null"
           class="tab-drop-end"
@@ -497,7 +420,6 @@ defineExpose({
       </div>
     </div>
 
-    <!-- 编辑器容器 -->
     <div class="editor-container">
       <div v-if="editorStore.tabs.length === 0" class="empty-state">
         <i-mdi-file-document-outline class="empty-icon" />
@@ -509,7 +431,6 @@ defineExpose({
       </div>
     </div>
 
-    <!-- 右键菜单 -->
     <n-dropdown
       placement="bottom-start"
       trigger="manual"
@@ -543,10 +464,10 @@ defineExpose({
   display: flex;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none; /* Firefox */
+  scrollbar-width: none;
 
   &::-webkit-scrollbar {
-    display: none; /* Chrome, Safari, Edge */
+    display: none;
   }
 }
 

@@ -21,7 +21,6 @@ import (
 	"github.com/acepanel/panel/v3/pkg/types"
 )
 
-// cgroupDriverOpt exec-opts 里指定 cgroup 驱动的选项前缀
 const cgroupDriverOpt = "native.cgroupdriver="
 
 type App struct {
@@ -49,15 +48,13 @@ func (s *App) Status(ctx context.Context) string {
 }
 
 func (s *App) GetConfig(w http.ResponseWriter, r *http.Request) {
-	s.log.Info(s.t.Get("app config viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "docker"), slog.String("path", "/etc/docker/daemon.json"))
-	common.ServeConfig(w, "/etc/docker/daemon.json")
+	common.ServeConfig(w, r, s.log, s.t, "docker", "/etc/docker/daemon.json")
 }
 
 func (s *App) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 	common.SaveConfig(w, r, s.log, s.t, "docker", "/etc/docker/daemon.json", 0644, common.Restart("docker"))
 }
 
-// GetSettings 获取 Docker 设置
 func (s *App) GetSettings(w http.ResponseWriter, r *http.Request) {
 	configPath := "/etc/docker/daemon.json"
 
@@ -71,7 +68,7 @@ func (s *App) GetSettings(w http.ResponseWriter, r *http.Request) {
 
 	var daemonConfig DaemonConfig
 	if err = json.Unmarshal([]byte(content), &daemonConfig); err != nil {
-		service.Success(w, Settings{}) // 配置文件可能不存在、为空或格式错误，返回默认设置
+		service.Success(w, Settings{}) // 文件缺失或无效时返回默认设置
 		return
 	}
 
@@ -92,7 +89,6 @@ func (s *App) GetSettings(w http.ResponseWriter, r *http.Request) {
 		Bip:                daemonConfig.Bip,
 	}
 
-	// 解析 log-opts
 	if daemonConfig.LogOpts != nil {
 		settings.LogOpts = LogOpts{
 			MaxSize: daemonConfig.LogOpts["max-size"],
@@ -100,7 +96,6 @@ func (s *App) GetSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 从 exec-opts 中提取 cgroup-driver
 	for _, opt := range daemonConfig.ExecOpts {
 		if after, ok := strings.CutPrefix(opt, cgroupDriverOpt); ok {
 			settings.CgroupDriver = after
@@ -111,7 +106,6 @@ func (s *App) GetSettings(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, settings)
 }
 
-// UpdateSettings 更新 Docker 设置
 func (s *App) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[UpdateSettings](r)
 	if err != nil {
@@ -122,7 +116,7 @@ func (s *App) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 	configPath := "/etc/docker/daemon.json"
 	settings := req.Settings
 
-	// 配置文件可能不存在、为空或格式错误，都按空配置处理
+	// 文件缺失或无效时按空配置处理
 	config := make(map[string]any)
 	if content, readErr := io.Read(configPath); readErr == nil {
 		_ = json.Unmarshal([]byte(content), &config)
@@ -139,24 +133,11 @@ func (s *App) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err = io.Write(configPath, string(newContent), 0644); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	if err = systemctl.Restart(r.Context(), "docker"); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("app config tune saved"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "docker"), slog.String("path", configPath), slog.String("data_root", settings.DataRoot), slog.String("storage_driver", settings.StorageDriver), slog.String("cgroup_driver", settings.CgroupDriver), slog.String("firewall_backend", settings.FirewallBackend))
-
-	service.Success(w, nil)
+	common.WriteTune(w, r, s.log, s.t, "docker", configPath, string(newContent), 0644, common.Restart("docker"), slog.String("data_root", settings.DataRoot), slog.String("storage_driver", settings.StorageDriver), slog.String("cgroup_driver", settings.CgroupDriver), slog.String("firewall_backend", settings.FirewallBackend))
 }
 
-// applySettings 把面板里的设置合并进 daemon.json 的配置
+// applySettings 把设置合并进 daemon.json 配置
 func (s *App) applySettings(config map[string]any, settings Settings) {
-	// 未设置的项从文件里删掉，不留空值
 	set := func(m map[string]any, key string, value any, keep bool) {
 		if keep {
 			m[key] = value
@@ -180,7 +161,7 @@ func (s *App) applySettings(config map[string]any, settings Settings) {
 	set(config, "ipv6", settings.IPv6, settings.IPv6 != nil)
 	set(config, "bip", settings.Bip, settings.Bip != "")
 
-	// log-opts 与 exec-opts 只动面板管理的子项，用户手写的其它子项保留
+	// log-opts 与 exec-opts 保留非面板管理的子项
 	logOpts, _ := config["log-opts"].(map[string]any)
 	if logOpts == nil {
 		logOpts = make(map[string]any)

@@ -7,12 +7,10 @@ import { NButton, NFlex, NSwitch } from 'naive-ui'
 import { useGettext } from 'vue3-gettext'
 
 import fail2ban from '@/api/apps/fail2ban'
-import app from '@/api/panel/app'
-import website from '@/api/panel/website'
+import { fetchWebsites } from '@/api/panel/website'
 import AppButton from '@/components/system/AppButton.vue'
 import { useConfirm } from '@/components/system/composables/useConfirm'
 import { usePagedTable } from '@/components/system/composables/usePagedTable'
-import { WEBSERVER_SLUGS } from '@/utils'
 
 const { $gettext } = useGettext()
 const { confirmDelete } = useConfirm()
@@ -34,7 +32,7 @@ const addJailModel = ref({
 const jailModal = ref(false)
 const jailCurrentlyBan = ref(0)
 const jailTotalBan = ref(0)
-const jailBanedList = ref<any[]>([])
+const jailBannedList = ref<any[]>([])
 
 const editJailModal = ref(false)
 const editJailModel = ref({
@@ -130,7 +128,7 @@ const jailsColumns: any = [
   },
 ]
 
-const banedIPColumns: any = [
+const bannedIPColumns: any = [
   {
     title: 'IP',
     key: 'ip',
@@ -174,14 +172,11 @@ const handleSaveWhiteList = async () => {
   window.$message.success($gettext('Saved successfully'))
 }
 
-const getWebsiteList = async (page: number, limit: number) => {
-  const data = await website.list('all', page, limit)
-  for (const item of data.items) {
-    websites.value.push({
-      label: item.name,
-      value: item.name,
-    })
-  }
+const getWebsiteList = async () => {
+  websites.value = (await fetchWebsites()).map((item: any) => ({
+    label: item.name,
+    value: item.name,
+  }))
   addJailModel.value.website_name = websites.value[0]?.value
 }
 
@@ -225,7 +220,7 @@ const getJailInfo = async (name: string) => {
   const data = await fail2ban.jail(name)
   jailCurrentlyBan.value = data.currently_ban
   jailTotalBan.value = data.total_ban
-  jailBanedList.value = data.baned_list
+  jailBannedList.value = data.banned_list
 }
 
 const handleUnBan = async (name: string, ip: string) => {
@@ -236,11 +231,7 @@ const handleUnBan = async (name: string, ip: string) => {
 
 onMounted(() => {
   getWhiteList()
-  useRequest(app.isInstalled(WEBSERVER_SLUGS)).onSuccess(({ data }) => {
-    if (data) {
-      getWebsiteList(1, 10000)
-    }
-  })
+  getWebsiteList()
 })
 </script>
 
@@ -439,8 +430,8 @@ onMounted(() => {
           remote
           :scroll-x="300"
           :loading="false"
-          :columns="banedIPColumns"
-          :data="jailBanedList"
+          :columns="bannedIPColumns"
+          :data="jailBannedList"
           :row-key="(row: any) => row.ip"
           :pagination="false"
         />

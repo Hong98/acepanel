@@ -13,7 +13,6 @@ import (
 	"github.com/acepanel/panel/v3/pkg/webserver/types"
 )
 
-// newConfigDir 创建带 site/shared 子目录的临时配置目录
 func newConfigDir(t *testing.T) string {
 	t.Helper()
 	configDir := t.TempDir()
@@ -45,10 +44,10 @@ func setupPHPVhost(t *testing.T) (*phpVhost, string) {
 	return vhost, configDir
 }
 
-func setupProxyVhost(t *testing.T) (*proxyVhost, string) {
+func setupProxyVhost(t *testing.T) (*baseVhost, string) {
 	t.Helper()
 	configDir := newConfigDir(t)
-	vhost, err := newProxyVhost(configDir)
+	vhost, err := newBaseVhost(configDir)
 	must.NoError(t, err)
 	return vhost, configDir
 }
@@ -62,18 +61,14 @@ func TestNewVhost(t *testing.T) {
 func TestEnable(t *testing.T) {
 	vhost, _ := setupPHPVhost(t)
 
-	// 默认应该是启用状态
 	check.True(t, vhost.Enable())
 
-	// 禁用网站，证书验证路径不能被改写到停用页
 	check.NoError(t, vhost.SetEnable(false))
 	check.False(t, vhost.Enable())
 	disable := vhost.Config("00-disable.conf", types.ScopeSite)
 	check.Contains(t, disable, `rewrite ^(?!/\.well-known/acme-challenge/) /stop.html last;`)
-	// 整站认证不能拦住停用页
 	check.Contains(t, disable, "location = /stop.html {\n    root "+htmlDir+";\n    auth_basic off;\n}")
 
-	// 重新启用
 	check.NoError(t, vhost.SetEnable(true))
 	check.True(t, vhost.Enable())
 }
@@ -148,30 +143,23 @@ func TestListenWithHTTP3(t *testing.T) {
 func TestListenWithSSLAndQUIC(t *testing.T) {
 	vhost, _ := setupPHPVhost(t)
 
-	// 测试 ssl 和 quic 同时存在时，应该分成两行 listen 指令
-	// 但读取时应该合并为一个 Listen 对象
 	listens := []types.Listen{
 		{Address: "80"},
 		{Address: "443", Args: []string{"ssl", "quic"}},
 	}
 	check.NoError(t, vhost.SetListen(listens))
 
-	// 保存后验证顺序
 	check.NoError(t, vhost.Save())
 
-	// 验证生成的配置中 ssl 和 quic 是分开的
 	dump := Render(vhost.cfg)
 	must.Contains(t, dump, "listen 80;")
 	must.Contains(t, dump, "listen 443 ssl;")
 	check.Contains(t, dump, "listen 443 quic;")
-	// 确保没有 "listen 443 ssl quic;" 这样的行
 	check.NotContains(t, dump, "listen 443 ssl quic;")
 
-	// 验证顺序：80 应该在 443 前面
 	check.Less(t, strings.Index(dump, "listen 80;"), strings.Index(dump, "listen 443"),
 		check.Msgf("listen 80 应排在 listen 443 之前，实际导出：\n%s", dump))
 
-	// 读取时两行 443 应合并回一个 Listen
 	check.DeepEqual(t, vhost.Listen(), listens, cmpopts.EquateEmpty())
 }
 
@@ -194,7 +182,6 @@ func TestSetSSLConfig(t *testing.T) {
 	check.NoError(t, vhost.SetSSLConfig(sslConfig))
 
 	check.True(t, vhost.SSL())
-	// 证书路径不回读，只回读协议与各开关，证书由 TestDumpWithSSL 覆盖
 	check.DeepEqual(t, vhost.SSLConfig(), &types.SSLConfig{
 		Protocols: []string{"TLSv1.2", "TLSv1.3"},
 		HSTS:      true,
@@ -262,7 +249,6 @@ func TestBasicAuth(t *testing.T) {
 	check.NoError(t, vhost.SetBasicAuth(auths))
 	check.DeepEqual(t, vhost.BasicAuth(), auths)
 
-	// map 片段应包含目录正则与整站 default
 	content := vhost.Config(authConfName, types.ScopeShared)
 	check.Contains(t, content, `~^/admin(/.*)?$ "Restricted";`)
 	check.Contains(t, content, `default "/etc/nginx/htpasswd_0";`)
@@ -274,7 +260,6 @@ func TestBasicAuth(t *testing.T) {
 func TestBasicAuthDirOnly(t *testing.T) {
 	vhost, _ := setupPHPVhost(t)
 
-	// 仅目录规则时整站不认证
 	auths := []types.BasicAuth{
 		{Path: "/private", UserFile: "/etc/nginx/htpasswd_0"},
 	}
@@ -290,7 +275,6 @@ func TestBasicAuthDirOnly(t *testing.T) {
 func TestBasicAuthNestedDir(t *testing.T) {
 	vhost, _ := setupPHPVhost(t)
 
-	// 嵌套目录时更精确的路径优先命中（map 按声明顺序取首个匹配）
 	check.NoError(t, vhost.SetBasicAuth([]types.BasicAuth{
 		{Path: "/admin", UserFile: "/etc/nginx/htpasswd_0"},
 		{Path: "/admin/sub", UserFile: "/etc/nginx/htpasswd_1"},
@@ -314,14 +298,24 @@ func TestRateLimit(t *testing.T) {
 	check.NoError(t, vhost.SetRateLimit(limit))
 	check.DeepEqual(t, vhost.RateLimit(), limit)
 
-	check.NoError(t, vhost.ClearRateLimit())
+	check.NoError(t, vhost.SetRateLimit(nil))
 	check.Nil(t, vhost.RateLimit())
+}
+
+func TestRealIP(t *testing.T) {
+	vhost, _ := setupPHPVhost(t)
+
+	realIP := &types.RealIP{From: []string{"10.0.0.0/8", "127.0.0.1"}, Header: "X-Forwarded-For", Recursive: true}
+	check.NoError(t, vhost.SetRealIP(realIP))
+	check.DeepEqual(t, vhost.RealIP(), realIP)
+
+	check.NoError(t, vhost.SetRealIP(nil))
+	check.Nil(t, vhost.RealIP())
 }
 
 func TestReset(t *testing.T) {
 	vhost, _ := setupPHPVhost(t)
 
-	// 重置后应完全回到初始模板，而不只是丢掉改动值
 	names, root := vhost.ServerName(), vhost.Root()
 	check.NoError(t, vhost.SetServerName([]string{"modified.com"}))
 	check.NoError(t, vhost.SetRoot("/modified/path"))
@@ -338,7 +332,6 @@ func TestSave(t *testing.T) {
 	check.NoError(t, vhost.SetServerName([]string{"save-test.com"}))
 	check.NoError(t, vhost.Save())
 
-	// 验证配置文件已保存
 	content, err := os.ReadFile(configFile)
 	must.NoError(t, err)
 	check.Contains(t, string(content), "save-test.com")
@@ -398,12 +391,10 @@ func TestAltSvc(t *testing.T) {
 
 	got := vhost.SSLConfig()
 	must.NotNil(t, got)
-	// 含引号与分号的头值应原样回读
 	check.Equal(t, got.AltSvc, sslConfig.AltSvc)
 }
 
 func TestDefaultConfIncludesServerD(t *testing.T) {
-	// 验证默认配置包含 site 的 include
 	check.Contains(t, defaultConf, "site")
 	check.Contains(t, defaultConf, "include")
 }
@@ -411,10 +402,8 @@ func TestDefaultConfIncludesServerD(t *testing.T) {
 func TestRedirects(t *testing.T) {
 	vhost, configDir := setupPHPVhost(t)
 
-	// 初始应该没有重定向
 	check.Empty(t, vhost.Redirects())
 
-	// 设置重定向
 	redirects := []types.Redirect{
 		{
 			Type:       types.RedirectTypeURL,
@@ -432,7 +421,6 @@ func TestRedirects(t *testing.T) {
 	}
 	check.NoError(t, vhost.SetRedirects(redirects))
 
-	// 验证重定向文件已创建
 	check.Len(t, confFiles(t, configDir, "site", "1", "-redirect.conf"), 2)
 
 	check.DeepEqual(t, vhost.Redirects(), redirects)
@@ -451,7 +439,6 @@ func TestRedirectURL(t *testing.T) {
 	}
 	check.NoError(t, vhost.SetRedirects(redirects))
 
-	// 读取配置文件内容
 	siteDir := filepath.Join(configDir, "site")
 	content, err := os.ReadFile(filepath.Join(siteDir, "100-redirect.conf"))
 	must.NoError(t, err)
@@ -475,7 +462,6 @@ func TestRedirectHost(t *testing.T) {
 	}
 	check.NoError(t, vhost.SetRedirects(redirects))
 
-	// 读取配置文件内容
 	siteDir := filepath.Join(configDir, "site")
 	content, err := os.ReadFile(filepath.Join(siteDir, "100-redirect.conf"))
 	must.NoError(t, err)
@@ -498,7 +484,6 @@ func TestRedirect404(t *testing.T) {
 	}
 	check.NoError(t, vhost.SetRedirects(redirects))
 
-	// 读取配置文件内容
 	siteDir := filepath.Join(configDir, "site")
 	content, err := os.ReadFile(filepath.Join(siteDir, "100-redirect.conf"))
 	must.NoError(t, err)
@@ -510,10 +495,8 @@ func TestRedirect404(t *testing.T) {
 func TestProxies(t *testing.T) {
 	vhost, configDir := setupProxyVhost(t)
 
-	// 初始应该没有代理配置
 	check.Empty(t, vhost.Proxies())
 
-	// 设置代理配置
 	proxies := []types.Proxy{
 		{
 			Location: "/",
@@ -528,10 +511,8 @@ func TestProxies(t *testing.T) {
 	}
 	check.NoError(t, vhost.SetProxies(proxies))
 
-	// 验证代理文件已创建
 	check.Len(t, confFiles(t, configDir, "site", "2", "-proxy.conf"), 2)
 
-	// 未指定的 Host 与 HTTP 版本由 nginx 侧补默认值
 	check.DeepEqual(t, vhost.Proxies(), []types.Proxy{
 		{Location: "/", Pass: "http://backend", Host: "example.com", HTTPVersion: "1.1"},
 		{Location: "/api", Pass: "http://api-backend:8080", Host: "$proxy_host", Buffering: true, HTTPVersion: "1.1"},
@@ -552,7 +533,6 @@ func TestProxyConfig(t *testing.T) {
 	}
 	check.NoError(t, vhost.SetProxies(proxies))
 
-	// 读取配置文件内容
 	siteDir := filepath.Join(configDir, "site")
 	content, err := os.ReadFile(filepath.Join(siteDir, "200-proxy.conf"))
 	must.NoError(t, err)
@@ -581,10 +561,8 @@ func TestClearProxies(t *testing.T) {
 func TestUpstreams(t *testing.T) {
 	vhost, configDir := setupProxyVhost(t)
 
-	// 初始应该没有上游服务器配置
 	check.Empty(t, vhost.Upstreams())
 
-	// 设置上游服务器
 	upstreams := []types.Upstream{
 		{
 			Name: "backend",
@@ -598,7 +576,6 @@ func TestUpstreams(t *testing.T) {
 	}
 	check.NoError(t, vhost.SetUpstreams(upstreams))
 
-	// 验证 upstream 文件已创建
 	check.NotEmpty(t, confFiles(t, configDir, "shared", "", ""))
 
 	check.DeepEqual(t, vhost.Upstreams(), upstreams, cmpopts.EquateEmpty())
@@ -619,7 +596,6 @@ func TestUpstreamConfig(t *testing.T) {
 	}
 	check.NoError(t, vhost.SetUpstreams(upstreams))
 
-	// 读取配置文件内容
 	files := confFiles(t, configDir, "shared", "", "")
 	must.NotEmpty(t, files)
 	content, err := os.ReadFile(filepath.Join(configDir, "shared", files[0]))
@@ -651,7 +627,6 @@ func TestClearUpstreams(t *testing.T) {
 func TestProxyWithUpstream(t *testing.T) {
 	vhost, configDir := setupProxyVhost(t)
 
-	// 先创建 upstream
 	upstreams := []types.Upstream{
 		{
 			Name: "api-servers",
@@ -664,7 +639,6 @@ func TestProxyWithUpstream(t *testing.T) {
 	}
 	check.NoError(t, vhost.SetUpstreams(upstreams))
 
-	// 然后创建引用 upstream 的 proxy
 	proxies := []types.Proxy{
 		{
 			Location: "/api",
@@ -673,11 +647,9 @@ func TestProxyWithUpstream(t *testing.T) {
 	}
 	check.NoError(t, vhost.SetProxies(proxies))
 
-	// 验证两者都存在
 	check.Len(t, vhost.Upstreams(), 1)
 	check.Len(t, vhost.Proxies(), 1)
 
-	// 验证 proxy 配置中引用了 upstream
 	siteDir := filepath.Join(configDir, "site")
 	content, err := os.ReadFile(filepath.Join(siteDir, "200-proxy.conf"))
 	must.NoError(t, err)
@@ -710,10 +682,9 @@ func TestDefaultWithSSLAndQUIC(t *testing.T) {
 	}
 }
 
-// 静态与 PHP 站点也能把子路径交给后端
 func TestStaticProxies(t *testing.T) {
 	configDir := newConfigDir(t)
-	vhost, err := newStaticVhost(configDir)
+	vhost, err := newBaseVhost(configDir)
 	must.NoError(t, err)
 	check.NoError(t, vhost.SetProxies([]types.Proxy{{Location: "^~ /api", Pass: "http://127.0.0.1:3000"}}))
 	check.Len(t, confFiles(t, configDir, "site", "200", "-proxy.conf"), 1)
@@ -727,7 +698,6 @@ func TestStaticProxies(t *testing.T) {
 	check.Len(t, php.Proxies(), 1)
 }
 
-// shared 目录的 800-999 是用户自定义配置，保存上游不能把它当上游清掉
 func TestUpstreamsKeepSharedCustom(t *testing.T) {
 	vhost, _ := setupProxyVhost(t)
 	custom := "upstream mine {\n    server 127.0.0.1:1;\n}"
@@ -742,7 +712,6 @@ func TestUpstreamsKeepSharedCustom(t *testing.T) {
 	check.Len(t, vhost.Upstreams(), 1)
 }
 
-// 超限要在动现有文件之前报出来
 func TestRedirectLimit(t *testing.T) {
 	vhost, _ := setupPHPVhost(t)
 	redirects := []types.Redirect{{Type: types.RedirectTypeURL, From: "/old", To: "/new", StatusCode: 301}}

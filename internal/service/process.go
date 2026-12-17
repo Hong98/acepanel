@@ -1,10 +1,10 @@
 package service
 
 import (
+	"cmp"
 	"log/slog"
 	"net/http"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -53,12 +53,10 @@ func (s *ProcessService) List(w http.ResponseWriter, r *http.Request) {
 	for proc := range slices.Values(processes) {
 		procData := s.processProcessBasic(proc)
 
-		// 状态筛选
 		if req.Status != "" && procData.Status != req.Status {
 			continue
 		}
 
-		// 关键词搜索（按 PID 或进程名）
 		if req.Keyword != "" {
 			keyword := strings.ToLower(req.Keyword)
 			pidStr := strconv.FormatInt(int64(procData.PID), 10)
@@ -72,7 +70,6 @@ func (s *ProcessService) List(w http.ResponseWriter, r *http.Request) {
 		data = append(data, procData)
 	}
 
-	// 排序
 	s.sortProcesses(data, req.Sort, req.Order)
 
 	paged, total := Paginate(r, data)
@@ -134,7 +131,6 @@ func (s *ProcessService) Signal(w http.ResponseWriter, r *http.Request) {
 	Success(w, nil)
 }
 
-// Detail 获取进程详情
 func (s *ProcessService) Detail(w http.ResponseWriter, r *http.Request) {
 	req, err := Bind[request.ProcessDetail](r)
 	if err != nil {
@@ -154,7 +150,7 @@ func (s *ProcessService) Detail(w http.ResponseWriter, r *http.Request) {
 	Success(w, data)
 }
 
-// processProcessBasic 处理进程基本数据（用于列表）
+// processProcessBasic 采集进程的基本信息
 func (s *ProcessService) processProcessBasic(proc *process.Process) types.ProcessData {
 	data := types.ProcessData{
 		PID: proc.Pid,
@@ -192,7 +188,7 @@ func (s *ProcessService) processProcessBasic(proc *process.Process) types.Proces
 	return data
 }
 
-// processProcessFull 处理进程完整数据（用于详情）
+// processProcessFull 采集进程的完整信息
 func (s *ProcessService) processProcessFull(proc *process.Process) types.ProcessData {
 	data := s.processProcessBasic(proc)
 
@@ -210,38 +206,34 @@ func (s *ProcessService) processProcessFull(proc *process.Process) types.Process
 		return strings.TrimSpace(s) == ""
 	})
 
-	// 获取可执行文件路径和工作目录
 	data.Exe, _ = proc.Exe()
 	data.Cwd, _ = proc.Cwd()
 
 	return data
 }
 
-// sortProcesses 对进程列表进行排序
+// sortProcesses 排序进程列表，PID 兜底保证翻页稳定
 func (s *ProcessService) sortProcesses(data []types.ProcessData, sortBy, order string) {
-	sort.Slice(data, func(i, j int) bool {
-		var less bool
+	slices.SortFunc(data, func(a, b types.ProcessData) int {
+		var c int
 		switch sortBy {
-		case "pid":
-			less = data[i].PID < data[j].PID
 		case "name":
-			less = strings.ToLower(data[i].Name) < strings.ToLower(data[j].Name)
+			c = strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 		case "cpu":
-			less = data[i].CPU < data[j].CPU
+			c = cmp.Compare(a.CPU, b.CPU)
 		case "rss":
-			less = data[i].RSS < data[j].RSS
+			c = cmp.Compare(a.RSS, b.RSS)
 		case "start_time":
-			less = data[i].StartTime < data[j].StartTime
+			c = strings.Compare(a.StartTime, b.StartTime)
 		case "ppid":
-			less = data[i].PPID < data[j].PPID
+			c = cmp.Compare(a.PPID, b.PPID)
 		case "num_threads":
-			less = data[i].NumThreads < data[j].NumThreads
-		default:
-			less = data[i].PID < data[j].PID
+			c = cmp.Compare(a.NumThreads, b.NumThreads)
 		}
+		c = cmp.Or(c, cmp.Compare(a.PID, b.PID))
 		if order == "desc" {
-			return !less
+			return -c
 		}
-		return less
+		return c
 	})
 }

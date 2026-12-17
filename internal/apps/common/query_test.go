@@ -1,0 +1,51 @@
+package common
+
+import (
+	"context"
+	"database/sql"
+	"path/filepath"
+	"testing"
+
+	"github.com/libtnb/assert/check"
+	"github.com/libtnb/assert/must"
+	_ "modernc.org/sqlite"
+)
+
+type sqliteQuerier struct {
+	conn *sql.DB
+}
+
+func (q sqliteQuerier) Query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return q.conn.QueryContext(ctx, query, args...)
+}
+
+func TestQueryRows(t *testing.T) {
+	conn, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "test.db"))
+	must.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	_, err = conn.Exec(`CREATE TABLE item (id INTEGER, name TEXT); INSERT INTO item VALUES (1, 'a'), (2, 'b')`)
+	must.NoError(t, err)
+	q := sqliteQuerier{conn: conn}
+
+	type item struct {
+		ID   int
+		Name string
+	}
+	dest := func(i *item) []any { return []any{&i.ID, &i.Name} }
+
+	items, err := QueryRows(t.Context(), q, dest, `SELECT id, name FROM item WHERE id >= ? ORDER BY id`, 1)
+	must.NoError(t, err)
+	check.DeepEqual(t, items, []item{{1, "a"}, {2, "b"}})
+
+	items, err = QueryRows(t.Context(), q, dest, `SELECT id, name FROM item WHERE id > 9`)
+	must.NoError(t, err)
+	check.NotNil(t, items)
+	check.Len(t, items, 0)
+
+	_, err = QueryRows(t.Context(), q, dest, `SELECT id, name FROM missing`)
+	check.Error(t, err)
+
+	items, err = QueryRows(t.Context(), q, func(i *item) []any { return []any{&i.ID} }, `SELECT id, name FROM item`)
+	check.Error(t, err)
+	check.Nil(t, items)
+}

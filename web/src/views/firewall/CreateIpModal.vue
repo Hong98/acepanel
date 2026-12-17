@@ -2,61 +2,13 @@
 import { useGettext } from 'vue3-gettext'
 
 import firewall from '@/api/panel/firewall'
+import { familyOptions, protocolOptions, useFirewallOptions } from '@/views/firewall/shared'
 
 const { $gettext } = useGettext()
 const show = defineModel<boolean>('show', { type: Boolean, required: true })
+const emit = defineEmits<{ created: [] }>()
 
-const protocols = [
-  {
-    label: 'TCP',
-    value: 'tcp',
-  },
-  {
-    label: 'UDP',
-    value: 'udp',
-  },
-  {
-    label: 'TCP/UDP',
-    value: 'tcp/udp',
-  },
-]
-
-const families = [
-  {
-    label: 'IPv4',
-    value: 'ipv4',
-  },
-  {
-    label: 'IPv6',
-    value: 'ipv6',
-  },
-]
-
-const strategies = [
-  {
-    label: $gettext('Accept'),
-    value: 'accept',
-  },
-  {
-    label: $gettext('Drop'),
-    value: 'drop',
-  },
-  {
-    label: $gettext('Reject'),
-    value: 'reject',
-  },
-]
-
-const directions = [
-  {
-    label: $gettext('Inbound'),
-    value: 'in',
-  },
-  {
-    label: $gettext('Outbound'),
-    value: 'out',
-  },
-]
+const { strategyOptions, directionOptions } = useFirewallOptions()
 
 const newCreateModel = () => ({
   family: 'ipv4',
@@ -68,25 +20,29 @@ const newCreateModel = () => ({
 
 const createModel = ref(newCreateModel())
 
-// 弹窗复用同一实例，每次打开时重置表单，避免残留上次创建的地址
+// 弹窗实例复用，须在打开时重置
 watch(show, (value) => {
   if (!value) return
   createModel.value = newCreateModel()
 })
 
+// 空行不算地址，IP 规则至少需要一个地址
+const addresses = computed(() =>
+  createModel.value.address.map((item) => item.trim()).filter(Boolean),
+)
+
 const handleCreate = async () => {
-  if (!createModel.value.address.length) {
-    createModel.value.address.push('')
-  }
-  const promises = createModel.value.address.map(async (address) => {
+  const promises = addresses.value.map(async (address) => {
     await firewall.createIpRule({
       ...createModel.value,
       address,
     })
     window.$message.success($gettext('%{ address } created successfully', { address: address }))
   })
-  await Promise.all(promises)
-  show.value = false
+  // 部分失败时仍需刷新已建成的规则
+  const results = await Promise.allSettled(promises)
+  emit('created')
+  if (results.every((result) => result.status === 'fulfilled')) show.value = false
 }
 </script>
 
@@ -94,10 +50,10 @@ const handleCreate = async () => {
   <app-modal v-model:show="show" :title="$gettext('Create Rule')">
     <n-form :model="createModel">
       <n-form-item path="protocols" :label="$gettext('Transport Protocol')">
-        <n-select v-model:value="createModel.protocol" :options="protocols" />
+        <n-select v-model:value="createModel.protocol" :options="protocolOptions" />
       </n-form-item>
       <n-form-item path="family" :label="$gettext('Network Protocol')">
-        <n-select v-model:value="createModel.family" :options="families" />
+        <n-select v-model:value="createModel.family" :options="familyOptions" />
       </n-form-item>
       <n-form-item path="address" :label="$gettext('IP Address')">
         <ListInput
@@ -107,13 +63,13 @@ const handleCreate = async () => {
         />
       </n-form-item>
       <n-form-item path="strategy" :label="$gettext('Strategy')">
-        <n-select v-model:value="createModel.strategy" :options="strategies" />
+        <n-select v-model:value="createModel.strategy" :options="strategyOptions" />
       </n-form-item>
       <n-form-item path="strategy" :label="$gettext('Direction')">
-        <n-select v-model:value="createModel.direction" :options="directions" />
+        <n-select v-model:value="createModel.direction" :options="directionOptions" />
       </n-form-item>
     </n-form>
-    <app-button type="info" block @click="handleCreate">
+    <app-button type="info" block :disabled="!addresses.length" @click="handleCreate">
       {{ $gettext('Submit') }}
     </app-button>
   </app-modal>

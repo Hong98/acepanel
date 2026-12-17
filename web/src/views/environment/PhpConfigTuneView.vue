@@ -24,16 +24,14 @@ const [DefineNumber, ReuseNumber] = createReusableTemplate<{
 const [DefineSize, ReuseSize] = createReusableTemplate<{ name: string; placeholder: string }>()
 const currentTab = ref('general')
 
-// 常规设置
 const shortOpenTag = ref<string | null>(null)
 const dateTimezone = ref('')
 const displayErrors = ref<string | null>(null)
 const errorReporting = ref('')
 
-// 禁用函数
 const disableFunctions = ref('')
 
-// 数字项与容量项，键同请求体，值为控件下限
+// 键同请求体字段，值为控件下限
 const numberMin: Record<string, number> = {
   max_file_uploads: 0,
   max_execution_time: -1,
@@ -57,7 +55,7 @@ const sizeMin: Record<string, number> = {
   opcache_jit_buffer_size: 0,
 }
 
-// 数字项与容量项的控件值，控件表示不了的值存的是原文字符串，改用文本框编辑
+// 控件表示不了的值保留原文字符串，改用文本框编辑
 const decodeFields = (data: Record<string, any>) => ({
   ...Object.fromEntries(
     Object.entries(numberMin).map(([key, min]) => [key, decodeNumber(data[key], min)]),
@@ -68,27 +66,21 @@ const decodeFields = (data: Record<string, any>) => ({
 })
 const model = ref<Record<string, any>>(decodeFields({}))
 
-// Session
 const sessionSaveHandler = ref<string | null>(null)
 const sessionSavePath = ref('')
-// 可视化字段拼不回原样的 save_path（多节点、unix socket、带额外参数等）改为直接编辑原文
+// 可视化字段无法还原的 save_path 改为编辑原文
 const sessionPathRaw = ref(false)
 
-// Redis/Memcached 可视化字段
 const sessionRedisHost = ref('127.0.0.1')
 const sessionRedisPort = ref('6379')
 const sessionRedisPassword = ref('')
 const sessionMemcachedHost = ref('127.0.0.1')
 const sessionMemcachedPort = ref('11211')
 
-// 性能调整
 const pm = ref<string | null>(null)
 
-// OPcache
 const opcacheJit = ref<string | null>(null)
 
-// loading 状态
-const saveLoading = ref(false)
 const showPresetModal = ref(false)
 const presetScenarios = computed(() => [
   { label: $gettext('WordPress / general (~50MB per process)'), value: '50' },
@@ -118,9 +110,7 @@ const handlePreset = (profile: TuneProfile) => {
   window.$message.success($gettext('Generated, review the values and save'))
 }
 
-// 解析 Redis save_path 为可视化字段
 const parseRedisSavePath = (path: string) => {
-  // 格式: tcp://host:port?auth=password
   try {
     const url = new URL(path)
     sessionRedisHost.value = url.hostname || '127.0.0.1'
@@ -133,41 +123,35 @@ const parseRedisSavePath = (path: string) => {
   }
 }
 
-// 解析 Memcached save_path 为可视化字段
 const parseMemcachedSavePath = (path: string) => {
-  // 格式: host:port
   const parts = path.split(':')
   sessionMemcachedHost.value = parts[0] || '127.0.0.1'
   sessionMemcachedPort.value = parts[1] || '11211'
 }
 
-// 组合 Redis save_path
 const composeRedisSavePath = () => {
   const host = sessionRedisHost.value || '127.0.0.1'
   const port = sessionRedisPort.value || '6379'
   const password = sessionRedisPassword.value
   if (password) {
-    // phpredis 按查询串解码 auth，特殊字符不转义会被截断或改写
+    // phpredis 按查询串解码 auth，须转义
     return `tcp://${host}:${port}?auth=${encodeURIComponent(password)}`
   }
   return `tcp://${host}:${port}`
 }
 
-// 组合 Memcached save_path
 const composeMemcachedSavePath = () => {
   const host = sessionMemcachedHost.value || '127.0.0.1'
   const port = sessionMemcachedPort.value || '11211'
   return `${host}:${port}`
 }
 
-// 当前 handler 下由可视化字段拼出的 save_path，没有可视化字段的 handler 就是原文
 const composeSavePath = () => {
   if (sessionSaveHandler.value === 'redis') return composeRedisSavePath()
   if (sessionSaveHandler.value === 'memcached') return composeMemcachedSavePath()
   return sessionSavePath.value
 }
 
-// 切换 handler 时清空原 save_path
 const handleSessionHandlerChange = (handler: string) => {
   if (handler === sessionSaveHandler.value) return
   sessionSaveHandler.value = handler
@@ -175,7 +159,6 @@ const handleSessionHandlerChange = (handler: string) => {
   sessionSavePath.value = ''
 }
 
-// 加载配置
 useRequest(php.configTune(props.slug)).onSuccess(({ data }) => {
   shortOpenTag.value = data.short_open_tag || null
   dateTimezone.value = data.date_timezone ?? ''
@@ -188,7 +171,6 @@ useRequest(php.configTune(props.slug)).onSuccess(({ data }) => {
   pm.value = data.pm || null
   opcacheJit.value = data.opcache_jit || null
 
-  // 解析 save_path 到可视化字段
   if (sessionSaveHandler.value === 'redis' && sessionSavePath.value) {
     parseRedisSavePath(sessionSavePath.value)
   } else if (sessionSaveHandler.value === 'memcached' && sessionSavePath.value) {
@@ -197,7 +179,6 @@ useRequest(php.configTune(props.slug)).onSuccess(({ data }) => {
   sessionPathRaw.value = composeSavePath() !== sessionSavePath.value
 })
 
-// 获取当前配置数据
 const getConfigData = () => ({
   short_open_tag: shortOpenTag.value ?? '',
   date_timezone: dateTimezone.value,
@@ -212,39 +193,36 @@ const getConfigData = () => ({
   opcache_jit: opcacheJit.value ?? '',
 })
 
-// 保存配置
-const handleSave = () => {
-  saveLoading.value = true
-  useRequest(php.saveConfigTune(props.slug, getConfigData()))
-    .onSuccess(() => {
-      window.$message.success($gettext('Saved successfully'))
-    })
-    .onComplete(() => {
-      saveLoading.value = false
-    })
+// 各标签页的保存按钮共用加载态，防止切换后重复保存
+const saving = ref(false)
+
+const handleSave = async () => {
+  saving.value = true
+  try {
+    await php.saveConfigTune(props.slug, getConfigData())
+    window.$message.success($gettext('Saved successfully'))
+  } finally {
+    saving.value = false
+  }
 }
 
-// 清理 Session 文件
 const handleCleanSession = async () => {
   await php.cleanSession(props.slug)
   window.$message.success($gettext('Cleaned successfully'))
 }
 
-// Session save_handler 选项
 const sessionHandlerOptions = [
   { label: 'files', value: 'files' },
   { label: 'redis', value: 'redis' },
   { label: 'memcached', value: 'memcached' },
 ]
 
-// PM 模式选项
 const pmOptions = [
   { label: 'dynamic', value: 'dynamic' },
   { label: 'static', value: 'static' },
   { label: 'ondemand', value: 'ondemand' },
 ]
 
-// short_open_tag / display_errors 选项
 const onOffOptions = [
   { label: 'On', value: 'On' },
   { label: 'Off', value: 'Off' },
@@ -256,7 +234,7 @@ const jitOptions = computed(() => [
   { label: 'function', value: 'function' },
 ])
 
-// opcache.jit 的数字写法和 on/off 都有等价的选项，旧版模块脚本写的是 1205
+// opcache.jit 等价写法，旧版脚本写入 1205
 const jitAliases: Record<string, string> = {
   on: 'tracing',
   off: 'disable',
@@ -264,7 +242,7 @@ const jitAliases: Record<string, string> = {
   '1205': 'function',
 }
 
-// 等价写法按对应选项的名字显示，值保持原样，不改动就不会被改写
+// 按等价选项名显示，值保持原样
 const jitFallback = (value: string | number) => ({
   label:
     jitOptions.value.find((option) => option.value === jitAliases[value])?.label ?? String(value),
@@ -330,14 +308,9 @@ const sizeUnitOptions = unitOptions(['K', 'M', 'G'])
             </n-form-item>
           </n-form>
           <n-flex>
-            <n-button
-              type="primary"
-              :loading="saveLoading"
-              :disabled="saveLoading"
-              @click="handleSave"
-            >
+            <app-button type="primary" :loading="saving" @click="handleSave">
               {{ $gettext('Save') }}
-            </n-button>
+            </app-button>
             <n-button type="info" @click="showPresetModal = true">
               {{ $gettext('Generate Recommended Configuration') }}
             </n-button>
@@ -364,14 +337,9 @@ const sizeUnitOptions = unitOptions(['K', 'M', 'G'])
             </n-form-item>
           </n-form>
           <n-flex>
-            <n-button
-              type="primary"
-              :loading="saveLoading"
-              :disabled="saveLoading"
-              @click="handleSave"
-            >
+            <app-button type="primary" :loading="saving" @click="handleSave">
               {{ $gettext('Save') }}
-            </n-button>
+            </app-button>
             <n-button type="info" @click="showPresetModal = true">
               {{ $gettext('Generate Recommended Configuration') }}
             </n-button>
@@ -402,14 +370,9 @@ const sizeUnitOptions = unitOptions(['K', 'M', 'G'])
             </n-form-item>
           </n-form>
           <n-flex>
-            <n-button
-              type="primary"
-              :loading="saveLoading"
-              :disabled="saveLoading"
-              @click="handleSave"
-            >
+            <app-button type="primary" :loading="saving" @click="handleSave">
               {{ $gettext('Save') }}
-            </n-button>
+            </app-button>
             <n-button type="info" @click="showPresetModal = true">
               {{ $gettext('Generate Recommended Configuration') }}
             </n-button>
@@ -437,14 +400,9 @@ const sizeUnitOptions = unitOptions(['K', 'M', 'G'])
             </n-form-item>
           </n-form>
           <n-flex>
-            <n-button
-              type="primary"
-              :loading="saveLoading"
-              :disabled="saveLoading"
-              @click="handleSave"
-            >
+            <app-button type="primary" :loading="saving" @click="handleSave">
               {{ $gettext('Save') }}
-            </n-button>
+            </app-button>
             <n-button type="info" @click="showPresetModal = true">
               {{ $gettext('Generate Recommended Configuration') }}
             </n-button>
@@ -487,14 +445,9 @@ const sizeUnitOptions = unitOptions(['K', 'M', 'G'])
             </n-form-item>
           </n-form>
           <n-flex>
-            <n-button
-              type="primary"
-              :loading="saveLoading"
-              :disabled="saveLoading"
-              @click="handleSave"
-            >
+            <app-button type="primary" :loading="saving" @click="handleSave">
               {{ $gettext('Save') }}
-            </n-button>
+            </app-button>
             <n-button type="info" @click="showPresetModal = true">
               {{ $gettext('Generate Recommended Configuration') }}
             </n-button>
@@ -548,14 +501,9 @@ const sizeUnitOptions = unitOptions(['K', 'M', 'G'])
             </n-form-item>
           </n-form>
           <n-flex>
-            <n-button
-              type="primary"
-              :loading="saveLoading"
-              :disabled="saveLoading"
-              @click="handleSave"
-            >
+            <app-button type="primary" :loading="saving" @click="handleSave">
               {{ $gettext('Save') }}
-            </n-button>
+            </app-button>
             <n-button type="info" @click="showPresetModal = true">
               {{ $gettext('Generate Recommended Configuration') }}
             </n-button>
@@ -579,7 +527,6 @@ const sizeUnitOptions = unitOptions(['K', 'M', 'G'])
                 @update:value="handleSessionHandlerChange"
               />
             </n-form-item>
-            <!-- redis 模式：显示主机、端口、密码 -->
             <template v-if="sessionSaveHandler === 'redis' && !sessionPathRaw">
               <n-form-item :label="$gettext('Redis Host')">
                 <n-input v-model:value="sessionRedisHost" placeholder="127.0.0.1" />
@@ -596,7 +543,6 @@ const sizeUnitOptions = unitOptions(['K', 'M', 'G'])
                 />
               </n-form-item>
             </template>
-            <!-- memcached 模式：显示主机、端口 -->
             <template v-else-if="sessionSaveHandler === 'memcached' && !sessionPathRaw">
               <n-form-item :label="$gettext('Memcached Host')">
                 <n-input v-model:value="sessionMemcachedHost" placeholder="127.0.0.1" />
@@ -605,7 +551,6 @@ const sizeUnitOptions = unitOptions(['K', 'M', 'G'])
                 <n-input v-model:value="sessionMemcachedPort" placeholder="11211" />
               </n-form-item>
             </template>
-            <!-- 其余情况直接编辑路径原文 -->
             <n-form-item v-else :label="$gettext('Save Path (session.save_path)')">
               <n-input v-model:value="sessionSavePath" :placeholder="$gettext('e.g. /tmp')" />
             </n-form-item>
@@ -623,14 +568,9 @@ const sizeUnitOptions = unitOptions(['K', 'M', 'G'])
             </n-form-item>
           </n-form>
           <n-flex>
-            <n-button
-              type="primary"
-              :loading="saveLoading"
-              :disabled="saveLoading"
-              @click="handleSave"
-            >
+            <app-button type="primary" :loading="saving" @click="handleSave">
               {{ $gettext('Save') }}
-            </n-button>
+            </app-button>
             <n-button type="info" @click="showPresetModal = true">
               {{ $gettext('Generate Recommended Configuration') }}
             </n-button>

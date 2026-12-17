@@ -11,10 +11,10 @@ import (
 
 	"github.com/acepanel/panel/v3/internal/biz"
 	mocks "github.com/acepanel/panel/v3/internal/mocks/biz"
+	"github.com/acepanel/panel/v3/internal/request"
 	pkgcert "github.com/acepanel/panel/v3/pkg/cert"
 )
 
-// 文件没变时不保存也不分发：Save 没有桩，被调到就会 panic
 func TestCertRenewFromPath(t *testing.T) {
 	oldCert, oldKey, err := pkgcert.GenerateSelfSigned([]string{"old.test"})
 	must.NoError(t, err)
@@ -35,7 +35,6 @@ func TestCertRenewFromPath(t *testing.T) {
 	_, err = usecase.RenewWithProgressCallback(t.Context(), 1, nil)
 	must.NoError(t, err)
 
-	// 证书与私钥不成对时保持原样，否则部署后 Web 服务器重载失败
 	files = [2]string{string(newCert), string(oldKey)}
 	_, err = usecase.RenewWithProgressCallback(t.Context(), 1, nil)
 	must.Error(t, err)
@@ -52,6 +51,25 @@ func TestCertRenewFromPath(t *testing.T) {
 	check.Equal(t, stored.Cert, string(newCert))
 	check.Equal(t, stored.Key, string(newKey))
 	check.DeepEqual(t, stored.Domains, []string{"new.test"})
+}
+
+func TestCertUpdatePastedUpload(t *testing.T) {
+	crt, key, err := pkgcert.GenerateSelfSigned([]string{"new.test"})
+	must.NoError(t, err)
+	_, otherKey, err := pkgcert.GenerateSelfSigned([]string{"other.test"})
+	must.NoError(t, err)
+
+	repo := &mocks.CertRepo{}
+	usecase := biz.NewCertUsecase(gotext.NewLocale("", "en"), slog.New(slog.DiscardHandler), repo, &mocks.SettingRepo{})
+
+	check.Error(t, usecase.Update(t.Context(), &request.CertUpdate{ID: 1, Type: "upload", Cert: "invalid", Key: string(key)}))
+	check.Error(t, usecase.Update(t.Context(), &request.CertUpdate{ID: 1, Type: "upload", Cert: string(crt), Key: string(otherKey)}))
+	check.Error(t, usecase.Update(t.Context(), &request.CertUpdate{ID: 1, Type: "upload", Cert: string(crt), Key: string(key), AutoRenewal: true}))
+
+	repo.UpdateFunc = func(*request.CertUpdate) error { return nil }
+	must.NoError(t, usecase.Update(t.Context(), &request.CertUpdate{ID: 1, Type: "upload", Domains: []string{"old.test"}, Cert: string(crt), Key: string(key)}))
+	must.Len(t, repo.UpdateCalls(), 1)
+	check.DeepEqual(t, repo.UpdateCalls()[0].Req.Domains, []string{"new.test"})
 }
 
 func TestCertRenewPastedUpload(t *testing.T) {

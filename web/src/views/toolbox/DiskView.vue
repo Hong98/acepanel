@@ -58,7 +58,6 @@ const currentTab = ref('disk')
 const diskOpTab = ref('mount')
 const diskList = ref<DiskData[]>([])
 
-// 磁盘管理
 const selectedDevice = ref('')
 const mountPath = ref('')
 const mountWriteFstab = ref(false)
@@ -104,26 +103,20 @@ const loadDiskList = () => {
   })
 }
 
-const parseDiskData = (devices: BlockDevice[], dfData: Record<string, DfInfo>): DiskData[] => {
-  const disks: DiskData[] = []
-  for (const device of devices) {
-    if (device.type !== 'disk') continue
-    const partitions: PartitionData[] = []
-    let isSystemDisk = false
-    if (device.children) {
-      for (const child of device.children) {
-        if (child.type === 'part' && child.mountpoint === '/') {
-          isSystemDisk = true
-          break
-        }
-      }
-    }
-    if (device.children) {
-      for (const child of device.children) {
-        if (child.type === 'part') {
-          const mountpoint = child.mountpoint
-          const dfInfo = mountpoint ? dfData[mountpoint] : null
-          partitions.push({
+// 根可能挂在分区下的 LVM 或加密卷上
+const hasRootMount = (device: BlockDevice): boolean =>
+  device.mountpoint === '/' || (device.children ?? []).some(hasRootMount)
+
+const parseDiskData = (devices: BlockDevice[], dfData: Record<string, DfInfo>): DiskData[] =>
+  devices
+    .filter((device) => device.type === 'disk')
+    .map((device) => {
+      const isSystemDisk = hasRootMount(device)
+      const partitions = (device.children ?? [])
+        .filter((child) => child.type === 'part')
+        .map((child): PartitionData => {
+          const dfInfo = child.mountpoint ? dfData[child.mountpoint] : null
+          return {
             name: child.name,
             size: child.size,
             used: dfInfo ? parseInt(dfInfo.used) : 0,
@@ -132,21 +125,17 @@ const parseDiskData = (devices: BlockDevice[], dfData: Record<string, DfInfo>): 
             mountpoint: child.mountpoint,
             fstype: child.fstype,
             isSystemDisk,
-          })
-        }
+          }
+        })
+      return {
+        name: device.name,
+        size: device.size,
+        type: device.type,
+        model: device.model,
+        isSystemDisk,
+        partitions,
       }
-    }
-    disks.push({
-      name: device.name,
-      size: device.size,
-      type: device.type,
-      model: device.model,
-      isSystemDisk,
-      partitions,
     })
-  }
-  return disks
-}
 
 const getDiskTypeLabel = (model: string | null): string => {
   if (!model) return $gettext('Unknown')
@@ -302,7 +291,7 @@ const mount = async () => {
   mountOption.value = ''
 }
 
-// 校验不通过时同步返回，避免挂载按钮闪一下加载图标
+// 校验不通过时同步返回，避免按钮闪现加载态
 const handleMount = () => {
   if (!selectedDevice.value || !mountPath.value) {
     window.$message.error($gettext('Please fill in all fields'))
@@ -339,7 +328,7 @@ const formatPartition = async () => {
   formatFsType.value = 'ext4'
 }
 
-// 校验不通过时同步返回，避免格式化按钮闪一下加载图标
+// 校验不通过时同步返回，避免按钮闪现加载态
 const handleFormat = () => {
   if (!formatDevice.value) {
     window.$message.error($gettext('Please select a device'))
@@ -366,7 +355,7 @@ const initDisk = async () => {
   initFsType.value = 'ext4'
 }
 
-// 校验不通过时同步返回，避免初始化按钮闪一下加载图标
+// 校验不通过时同步返回，避免按钮闪现加载态
 const handleInit = () => {
   if (!initDevice.value) {
     window.$message.error($gettext('Please enter disk name'))
@@ -418,10 +407,8 @@ const fstabColumns = computed<DataTableColumns<FstabEntry>>(() => [
 
 <template>
   <n-tabs v-model:value="currentTab" type="line" :placement="isMobile ? 'top' : 'left'" animated>
-    <!-- 磁盘管理 -->
     <n-tab-pane name="disk" :tab="$gettext('Disk Management')">
       <n-flex vertical :size="16">
-        <!-- 磁盘卡片列表 -->
         <div v-if="diskList.length > 0" class="disk-list">
           <div v-for="diskItem in diskList" :key="diskItem.name" class="disk-card">
             <div class="disk-card__head">
@@ -459,7 +446,6 @@ const fstabColumns = computed<DataTableColumns<FstabEntry>>(() => [
         </div>
         <n-empty v-else :description="$gettext('No disks found')" />
 
-        <!-- 操作面板 -->
         <n-tabs
           v-model:value="diskOpTab"
           type="line"

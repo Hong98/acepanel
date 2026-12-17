@@ -17,18 +17,8 @@ func TestObtainSSL(t *testing.T) {
 	client.UseDns(AliYun, DNSParam{
 		AK: "123456",
 		SK: "654321",
-	})
+	}, nil, nil)
 
-	/*client.UseManualDns(2)
-
-	resolves, err := client.GetDNSRecords(ctx, []string{"*.haozi.net", "haozi.net"}, KeyP384)
-	debug.Dump(resolves)
-	check.Nil(t, err)
-	check.NotNil(t, resolves)
-
-	time.Sleep(2 * time.Minute)
-
-	ssl, err := client.ObtainCertificateManual()*/
 	ssl, err := client.ObtainCertificate(ctx, []string{"*.haozi.net", "haozi.net"}, KeyP384)
 	check.Error(t, err)
 	check.Zero(t, ssl)

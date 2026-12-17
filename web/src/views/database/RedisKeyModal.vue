@@ -19,12 +19,15 @@ const emit = defineEmits<{
 }>()
 
 const loading = ref(false)
-const model = ref({
+const defaultModel = () => ({
   key: '',
   value: '',
   type: 'string',
   ttl: -1 as number,
 })
+const model = ref(defaultModel())
+// 值过长时后端不返回，表单须只读
+const truncated = ref(false)
 
 const typeOptions = [
   { label: 'String', value: 'string' },
@@ -34,29 +37,41 @@ const typeOptions = [
   { label: 'Hash', value: 'hash' },
 ]
 
-// 弹窗打开时初始化
-watch(
-  () => show.value,
-  (val) => {
-    if (val && props.mode === 'view' && props.keyName) {
-      loading.value = true
-      useRequest(database.redisKeyGet(props.serverId, props.db, props.keyName))
-        .onSuccess(({ data }: { data: any }) => {
-          model.value = {
-            key: data.key,
-            value: data.value,
-            type: data.type,
-            ttl: data.ttl,
-          }
-        })
-        .onComplete(() => {
-          loading.value = false
-        })
-    } else if (val && props.mode === 'create') {
-      model.value = { key: '', value: '', type: 'string', ttl: -1 }
+const valuePlaceholder = computed(() => {
+  if (truncated.value) {
+    return $gettext('The value is too long to display and cannot be modified here')
+  }
+  return model.value.type === 'string' ? $gettext('Enter value') : $gettext('Enter JSON value')
+})
+
+// 丢弃之前打开时迟到的读取结果
+let seq = 0
+
+watch(show, async (val) => {
+  if (!val) return
+  const current = ++seq
+  model.value = defaultModel()
+  truncated.value = false
+  loading.value = false
+  if (props.mode !== 'view' || !props.keyName) return
+  loading.value = true
+  try {
+    const data: any = await database.redisKeyGet(props.serverId, props.db, props.keyName)
+    if (current !== seq) return
+    model.value = {
+      key: data.key,
+      value: data.value,
+      type: data.type,
+      ttl: data.ttl,
     }
-  },
-)
+    truncated.value = data.truncated
+  } catch {
+    // 读取失败时不留空表单供提交
+    if (current === seq) show.value = false
+  } finally {
+    if (current === seq) loading.value = false
+  }
+})
 
 const handleSave = async () => {
   await database.redisKeySet({
@@ -79,7 +94,7 @@ const handleSave = async () => {
     :title="mode === 'create' ? $gettext('Create Key') : $gettext('View Key')"
   >
     <n-spin :show="loading">
-      <n-form :model="model">
+      <n-form :model="model" :disabled="truncated">
         <n-form-item :label="$gettext('Type')">
           <n-select v-model:value="model.type" :options="typeOptions" :disabled="mode === 'view'" />
         </n-form-item>
@@ -95,9 +110,7 @@ const handleSave = async () => {
             v-model:value="model.value"
             type="textarea"
             :rows="10"
-            :placeholder="
-              model.type === 'string' ? $gettext('Enter value') : $gettext('Enter JSON value')
-            "
+            :placeholder="valuePlaceholder"
           />
         </n-form-item>
         <n-form-item label="TTL">
@@ -110,7 +123,7 @@ const handleSave = async () => {
         </n-form-item>
       </n-form>
     </n-spin>
-    <app-button type="info" block :disabled="loading" @click="handleSave">
+    <app-button type="info" block :disabled="loading || truncated" @click="handleSave">
       {{ $gettext('Submit') }}
     </app-button>
   </app-modal>

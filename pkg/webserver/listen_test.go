@@ -25,7 +25,6 @@ func TestWithIPv6Listens(t *testing.T) {
 	})
 	check.DeepEqual(t, lo.Map(got, address), []string{"80", "0.0.0.0:8080", "127.0.0.1:9000", "[::1]:9001", "[::]:80", "[::]:8080"})
 
-	// 补出来的监听沿用原监听的参数，已经写了的 [::] 不被覆盖
 	added := WithIPv6Listens([]types.Listen{{Address: "443", Args: []string{"ssl"}}})
 	check.DeepEqual(t, added[1], types.Listen{Address: "[::]:443", Args: []string{"ssl"}})
 }
@@ -84,7 +83,7 @@ func TestMergeHTTPSListensDefaultLifecycle(t *testing.T) {
 	for _, name := range []string{"site", "shared"} {
 		must.NoError(t, os.Mkdir(filepath.Join(configDir, name), 0755))
 	}
-	vhost, err := d.NewStaticVhost(configDir)
+	vhost, err := d.NewVhost(configDir)
 	must.NoError(t, err)
 	must.NoError(t, vhost.SetListen([]types.Listen{{Address: "80"}}))
 	must.NoError(t, vhost.SetDefault(true))
@@ -98,7 +97,7 @@ func TestMergeHTTPSListensDefaultLifecycle(t *testing.T) {
 		}
 		must.NoError(t, vhost.SetListen(d.MergeHTTPSListens(vhost.Listen(), true)))
 		must.NoError(t, vhost.Save())
-		vhost, err = d.NewStaticVhost(configDir)
+		vhost, err = d.NewVhost(configDir)
 		must.NoError(t, err)
 
 		data, err := os.ReadFile(filepath.Join(configDir, "nginx.conf"))

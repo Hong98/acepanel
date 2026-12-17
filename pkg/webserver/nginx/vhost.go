@@ -18,33 +18,8 @@ const (
 	httpsRedirect = "https://$host$request_uri"
 )
 
-type staticVhost struct {
-	*baseVhost
-}
-
 type phpVhost struct {
 	*baseVhost
-}
-
-type proxyVhost struct {
-	*baseVhost
-}
-
-// 主文件解析成语法树后就地修改，用户手写的指令得以保留；保存时按 order 表排序输出
-type baseVhost struct {
-	types.Fragments
-	cfg      *conf.Config
-	server   *conf.Block // 主 server 块
-	siteName string
-}
-
-func newStaticVhost(configDir string) (*staticVhost, error) {
-	base, err := newBaseVhost(configDir)
-	if err != nil {
-		return nil, err
-	}
-
-	return &staticVhost{baseVhost: base}, nil
 }
 
 func newPHPVhost(configDir string) (*phpVhost, error) {
@@ -54,41 +29,6 @@ func newPHPVhost(configDir string) (*phpVhost, error) {
 	}
 
 	return &phpVhost{baseVhost: base}, nil
-}
-
-func newProxyVhost(configDir string) (*proxyVhost, error) {
-	base, err := newBaseVhost(configDir)
-	if err != nil {
-		return nil, err
-	}
-
-	return &proxyVhost{baseVhost: base}, nil
-}
-
-func newBaseVhost(configDir string) (*baseVhost, error) {
-	if configDir == "" {
-		return nil, errors.New("config directory is required")
-	}
-
-	v := &baseVhost{
-		ConfigDir: configDir,
-		siteName:  filepath.Base(filepath.Dir(configDir)),
-	}
-
-	configFile := filepath.Join(configDir, "nginx.conf")
-	if _, err := os.Stat(configFile); err == nil {
-		cfg, err := ParseFile(configFile)
-		if err != nil {
-			return nil, fmt.Errorf("failed to load nginx config: %w", err)
-		}
-		v.use(cfg)
-		return v, nil
-	}
-
-	if err := v.reset(); err != nil {
-		return nil, err
-	}
-	return v, nil
 }
 
 func (v *phpVhost) PHP() uint {
@@ -121,7 +61,41 @@ func (v *phpVhost) SetRewrite(content string) error {
 	return v.SetRawConfig("010-rewrite.conf", types.ScopeSite, content)
 }
 
-// SetEnable 停用时把证书验证之外的请求都重写到停用页，停用页不要认证
+// baseVhost 就地修改主文件语法树，保留用户手写的指令
+type baseVhost struct {
+	types.Fragments
+	cfg      *conf.Config
+	server   *conf.Block
+	siteName string
+}
+
+func newBaseVhost(configDir string) (*baseVhost, error) {
+	if configDir == "" {
+		return nil, errors.New("config directory is required")
+	}
+
+	v := &baseVhost{
+		ConfigDir: configDir,
+		siteName:  filepath.Base(filepath.Dir(configDir)),
+	}
+
+	configFile := filepath.Join(configDir, "nginx.conf")
+	if _, err := os.Stat(configFile); err == nil {
+		cfg, err := ParseFile(configFile)
+		if err != nil {
+			return nil, fmt.Errorf("failed to load nginx config: %w", err)
+		}
+		v.use(cfg)
+		return v, nil
+	}
+
+	if err := v.reset(); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// SetEnable 停用时把证书验证外的请求重写到停用页
 func (v *baseVhost) SetEnable(enable bool) error {
 	return v.SetEnableWith(enable, fmt.Sprintf(`rewrite ^(?!/\.well-known/acme-challenge/) /stop.html last;
 location = /stop.html {
@@ -181,7 +155,7 @@ func (v *baseVhost) SetListen(listens []types.Listen) error {
 		hasSSL := slices.Contains(l.Args, "ssl")
 		hasQUIC := slices.Contains(l.Args, "quic")
 
-		// nginx 不允许 ssl 与 quic 同在一条 listen，拆成两行
+		// nginx 不允许 ssl 与 quic 同在一条 listen
 		if hasSSL && hasQUIC {
 			sslArgs := slices.DeleteFunc(slices.Clone(l.Args), func(arg string) bool { return arg == "quic" })
 			quicArgs := slices.DeleteFunc(slices.Clone(l.Args), func(arg string) bool { return arg != "quic" && arg != "default_server" })
@@ -287,13 +261,14 @@ func (v *baseVhost) SetSSLConfig(cfg *types.SSLConfig) error {
 	if err := v.ClearSSL(); err != nil {
 		return err
 	}
-	if len(cfg.Protocols) == 0 {
-		cfg.Protocols = types.DefaultSSLProtocols()
+	protocols := cfg.Protocols
+	if len(protocols) == 0 {
+		protocols = types.DefaultSSLProtocols()
 	}
 
 	v.server.Add("ssl_certificate", cfg.Cert)
 	v.server.Add("ssl_certificate_key", cfg.Key)
-	v.server.Add("ssl_protocols", cfg.Protocols...)
+	v.server.Add("ssl_protocols", protocols...)
 	if cfg.HSTS {
 		v.server.Add("add_header", types.HSTSHeader, types.HSTSValue)
 	}
@@ -344,7 +319,12 @@ func (v *baseVhost) RateLimit() *types.RateLimit {
 }
 
 func (v *baseVhost) SetRateLimit(limit *types.RateLimit) error {
-	_ = v.ClearRateLimit()
+	v.server.Remove("limit_rate")
+	v.server.Remove("limit_conn")
+	if limit == nil {
+		return nil
+	}
+
 	if limit.Rate > 0 {
 		v.server.Add("limit_rate", strconv.Itoa(limit.Rate)+"k")
 	}
@@ -357,14 +337,7 @@ func (v *baseVhost) SetRateLimit(limit *types.RateLimit) error {
 	return nil
 }
 
-func (v *baseVhost) ClearRateLimit() error {
-	v.server.Remove("limit_rate")
-	v.server.Remove("limit_conn")
-	return nil
-}
-
 func (v *baseVhost) BasicAuth() []types.BasicAuth {
-	// 新版配置：解析 shared 片段中的 map
 	if content := v.Config(authConfName, types.ScopeShared); content != "" {
 		return parseAuthMaps(content)
 	}
@@ -385,7 +358,7 @@ func (v *baseVhost) SetBasicAuth(auths []types.BasicAuth) error {
 		return nil
 	}
 
-	// map 变量在 http 上下文按 $uri 求值，server 级引用后继承入所有 location（含 PHP、反向代理）
+	// server 级引用 map 变量，对所有 location 生效
 	if err := v.SetConfig(authConfName, types.ScopeShared, generateAuthMaps(v.siteName, auths)); err != nil {
 		return err
 	}
@@ -414,7 +387,9 @@ func (v *baseVhost) RealIP() *types.RealIP {
 }
 
 func (v *baseVhost) SetRealIP(realIP *types.RealIP) error {
-	_ = v.ClearRealIP()
+	v.server.Remove("set_real_ip_from")
+	v.server.Remove("real_ip_header")
+	v.server.Remove("real_ip_recursive")
 	if realIP == nil {
 		return nil
 	}
@@ -430,13 +405,6 @@ func (v *baseVhost) SetRealIP(realIP *types.RealIP) error {
 	if realIP.Recursive {
 		v.server.Add("real_ip_recursive", "on")
 	}
-	return nil
-}
-
-func (v *baseVhost) ClearRealIP() error {
-	v.server.Remove("set_real_ip_from")
-	v.server.Remove("real_ip_header")
-	v.server.Remove("real_ip_recursive")
 	return nil
 }
 
@@ -491,7 +459,7 @@ func (v *baseVhost) fragmentValue(name, directive string) string {
 	return cfg.Value(directive)
 }
 
-// setHTTPSRedirect 用 if ($scheme = http) 跳转普通 HTTP，用 error_page 497 跳转发到 HTTPS 端口的明文请求
+// setHTTPSRedirect 增删跳转 HTTPS 的规则
 func (v *baseVhost) setHTTPSRedirect(enable bool) {
 	const https497Target = "https://$host:$server_port$request_uri"
 

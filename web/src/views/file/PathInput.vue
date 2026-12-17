@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import copy2clipboard from '@vavt/copy2clipboard'
-import type { InputInst } from 'naive-ui'
 import { useGettext } from 'vue3-gettext'
 import draggable from 'vuedraggable'
 
 import { useResponsive } from '@/components/system/composables/useResponsive'
 import { useFileStore } from '@/stores'
-import { checkPath } from '@/utils/file'
+import { dirname } from '@/utils/file'
 import { useFileOps } from '@/views/file/composables/useFileOps'
 import type { FileFavorite } from '@/views/file/types'
 
@@ -22,52 +20,16 @@ const props = defineProps<{
 const tab = computed(() => fileStore.tabs.find((t) => t.id === props.tabId)!)
 const path = computed(() => tab.value.path)
 
-const isInput = ref(false)
-const pathInput = ref<InputInst | null>(null)
-const input = ref('')
-
-const handleInput = () => {
-  isInput.value = true
-  nextTick(() => {
-    pathInput.value?.focus()
-  })
-}
-
-// 双击地址栏复制路径
-const handlePathDoubleClick = async () => {
-  try {
-    await copy2clipboard(path.value)
-    window.$message.success($gettext('Path copied to clipboard'))
-  } catch (error) {
-    window.$message.error($gettext('Failed to copy path'))
-  }
-}
-
-// 输入框呈现完整绝对路径，方便直接全选复制；失焦时容错补前导 / 并去掉尾部 /
-const handleBlur = () => {
-  const trimmed = input.value.trim().replace(/\/+$/, '')
-  const full = trimmed.startsWith('/') ? trimmed : '/' + trimmed
-  if (!checkPath(full.slice(1))) {
-    window.$message.error($gettext('Invalid path'))
-    return
-  }
-
-  isInput.value = false
-  fileStore.updateTabPath(props.tabId, full)
-}
-
 const handleRefresh = () => {
   window.$bus.emit('file:refresh')
 }
 
-// 切换显示隐藏文件
 const toggleHidden = () => {
   fileStore.toggleShowHidden()
 }
 
 const handleUp = () => {
-  const count = splitPath(path.value, '/').length
-  setPath(count - 2)
+  fileStore.updateTabPath(props.tabId, dirname(path.value))
 }
 
 const handleBack = () => {
@@ -78,25 +40,10 @@ const handleForward = () => {
   fileStore.historyForward(props.tabId)
 }
 
-const splitPath = (str: string, delimiter: string) => {
-  if (str === delimiter || str === '') {
-    return []
-  }
-  return str.split(delimiter).slice(1)
-}
-
-const setPath = (index: number) => {
-  const newPath = splitPath(path.value, '/')
-    .slice(0, index + 1)
-    .join('/')
-  fileStore.updateTabPath(props.tabId, '/' + newPath)
-}
-
 const handleSearch = () => {
   window.$bus.emit('file:search')
 }
 
-// 收藏目录
 const showFavorites = ref(false)
 const isFavorite = computed(() => fileStore.isFavorite(path.value))
 
@@ -107,7 +54,6 @@ const handleGoFavorite = (p: string) => {
   fileStore.updateTabPath(props.tabId, p)
 }
 
-// 行内编辑备注，回车或失焦保存，Esc 取消
 const editingId = ref<number | null>(null)
 const editingRemark = ref('')
 // 回车与失焦可能先后触发保存，进行中直接返回
@@ -118,7 +64,7 @@ const startEditRemark = (item: FileFavorite) => {
   editingRemark.value = item.remark
 }
 
-// 不论成败保存结束都退出编辑，期间改去编辑别的收藏则不打断
+// 保存结束即退出编辑，除非已改去编辑别的收藏
 const saveRemark = async () => {
   const id = editingId.value
   if (id === null || savingRemarks.has(id)) return
@@ -131,9 +77,9 @@ const saveRemark = async () => {
   }
 }
 
-// 拖拽排序后保存顺序，请求期间不能再拖
+// 保存顺序期间禁止拖拽
 const sortingFavorites = ref(false)
-// 松手时列表已是新顺序，保存失败要靠拖拽开始时的快照回滚
+// 松手时列表已是新顺序，失败时用拖拽前的快照回滚
 let favoritesBeforeSort: FileFavorite[] = []
 
 const handleSortStart = () => {
@@ -151,14 +97,6 @@ const handleSortFavorites = async () => {
     sortingFavorites.value = false
   }
 }
-
-watch(
-  path,
-  (value) => {
-    input.value = value
-  },
-  { immediate: true },
-)
 </script>
 
 <template>
@@ -283,35 +221,12 @@ watch(
         </div>
       </n-popover>
     </n-button-group>
-    <n-input-group flex-1>
-      <n-tag
-        size="large"
-        v-if="!isInput"
-        flex-1
-        @click="handleInput"
-        @dblclick="handlePathDoubleClick"
-      >
-        <n-breadcrumb separator=">">
-          <n-breadcrumb-item @click.stop="setPath(-1)">
-            {{ $gettext('Root Directory') }}
-          </n-breadcrumb-item>
-          <n-breadcrumb-item
-            v-for="(item, index) in splitPath(path, '/')"
-            :key="index"
-            @click.stop="setPath(index)"
-          >
-            {{ item }}
-          </n-breadcrumb-item>
-        </n-breadcrumb>
-      </n-tag>
-      <n-input
-        ref="pathInput"
-        v-model:value="input"
-        v-if="isInput"
-        @keyup.enter="handleBlur"
-        @blur="handleBlur"
-      />
-    </n-input-group>
+    <!-- 窄屏时整行换行，不挤在按钮旁 -->
+    <path-breadcrumb
+      :path="path"
+      class="flex-1 min-w-60"
+      @update:path="(value: string) => fileStore.updateTabPath(props.tabId, value)"
+    />
     <n-input-group class="md:!w-100">
       <n-input v-model:value="tab.keyword" :placeholder="$gettext('Enter search content')">
         <template #suffix>
@@ -412,7 +327,7 @@ watch(
   opacity: 1;
 }
 
-// 按钮转圈期间鼠标移开也保持可见
+// 按钮加载期间鼠标移开也保持可见
 .favorites-item:has(.n-button--loading) .favorites-actions {
   opacity: 1;
 }

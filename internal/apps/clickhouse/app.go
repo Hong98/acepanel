@@ -61,7 +61,6 @@ func (s *App) Status(ctx context.Context) string {
 	return types.AggregateAppStatus(ok)
 }
 
-// Load 获取 ClickHouse 运行状态
 func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 	status, _ := systemctl.Status(r.Context(), "clickhouse-server")
 	if !status {
@@ -71,7 +70,7 @@ func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 
 	password, _ := s.settingRepo.Get(biz.SettingKeyClickHouseDefaultPassword)
 
-	// 密码走 Basic Auth、SQL 走 query 参数，编码都交给 HTTP 库，密码里的 & # % + 不会破坏请求
+	// 密码与 SQL 交由 HTTP 库编码
 	client := resty.New().SetTimeout(10*time.Second).SetBaseURL("http://127.0.0.1:"+s.getPort()).SetBasicAuth("default", password)
 	defer func(client *resty.Client) { _ = client.Close() }(client)
 	query := func(sql string) (string, bool) {
@@ -105,18 +104,14 @@ func (s *App) Load(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, data)
 }
 
-// GetConfig 获取配置
 func (s *App) GetConfig(w http.ResponseWriter, r *http.Request) {
-	s.log.Info(s.t.Get("app config viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "clickhouse"), slog.String("path", s.configPath()))
-	common.ServeConfig(w, s.configPath())
+	common.ServeConfig(w, r, s.log, s.t, "clickhouse", s.configPath())
 }
 
-// UpdateConfig 更新配置
 func (s *App) UpdateConfig(w http.ResponseWriter, r *http.Request) {
-	common.SaveConfig(w, r, s.log, s.t, "clickhouse", s.configPath(), 0644, common.Restart("clickhouse-server"))
+	common.SaveConfig(w, r, s.log, s.t, "clickhouse", s.configPath(), 0644, s.apply)
 }
 
-// GetConfigTune 获取配置调整参数
 func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	cfg, _ := confval.LoadYAML(s.configPath())
 
@@ -136,7 +131,6 @@ func (s *App) GetConfigTune(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, tune)
 }
 
-// UpdateConfigTune 更新配置调整参数
 func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 	req, err := service.Bind[ConfigTune](r)
 	if err != nil {
@@ -164,25 +158,7 @@ func (s *App) UpdateConfigTune(w http.ResponseWriter, r *http.Request) {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
-	if err = io.Write(s.configPath(), string(data), 0644); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	if err = systemctl.Restart(r.Context(), "clickhouse-server"); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	// 面板的数据库服务器记录走 HTTP 端口
-	if err = s.databaseServerRepo.UpdatePort("local_clickhouse", cast.ToUint(s.getPort())); err != nil {
-		service.Error(w, http.StatusInternalServerError, "%v", err)
-		return
-	}
-
-	s.log.Info(s.t.Get("app config tune saved"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "clickhouse"), slog.String("listen_host", req.ListenHost), slog.String("http_port", req.HTTPPort), slog.String("tcp_port", req.TCPPort), slog.String("max_memory_usage", req.MaxMemoryUsage), slog.String("max_threads", req.MaxThreads), slog.String("data_path", req.Path), slog.String("tmp_path", req.TmpPath), slog.String("log_level", req.LogLevel))
-
-	service.Success(w, nil)
+	common.WriteTune(w, r, s.log, s.t, "clickhouse", s.configPath(), string(data), 0644, s.apply, slog.String("listen_host", req.ListenHost), slog.String("http_port", req.HTTPPort), slog.String("tcp_port", req.TCPPort), slog.String("max_memory_usage", req.MaxMemoryUsage), slog.String("max_threads", req.MaxThreads), slog.String("data_path", req.Path), slog.String("tmp_path", req.TmpPath), slog.String("log_level", req.LogLevel))
 }
 
 // GetDefaultPassword 获取 default 用户密码
@@ -206,11 +182,9 @@ func (s *App) SetDefaultPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 计算 SHA256 哈希
 	hash := sha256.Sum256([]byte(req.Password))
 	hexHash := hex.EncodeToString(hash[:])
 
-	// 读取 users.d/default.yaml 并更新密码
 	cfg, err := confval.LoadYAML(s.usersConfigPath())
 	if err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
@@ -238,7 +212,6 @@ func (s *App) SetDefaultPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 保存明文到面板数据库
 	if err = s.settingRepo.Set(biz.SettingKeyClickHouseDefaultPassword, req.Password); err != nil {
 		service.Error(w, http.StatusInternalServerError, s.t.Get("failed to save ClickHouse default password: %v", err))
 		return
@@ -251,12 +224,20 @@ func (s *App) SetDefaultPassword(w http.ResponseWriter, r *http.Request) {
 	service.Success(w, nil)
 }
 
-// configPath 返回主配置文件路径
+// apply 重启服务并同步 HTTP 端口到数据库服务器记录
+func (s *App) apply(ctx context.Context) error {
+	if err := systemctl.Restart(ctx, "clickhouse-server"); err != nil {
+		return err
+	}
+
+	return s.databaseServerRepo.UpdatePort("local_clickhouse", cast.ToUint(s.getPort()))
+}
+
 func (s *App) configPath() string {
 	return app.Root + "/server/clickhouse/config/config.yaml"
 }
 
-// usersConfigPath 返回用户密码配置文件路径（users.d/ 由 ConfigProcessor 自动合并到 users.yaml）
+// usersConfigPath 返回 users.d 下的覆盖配置路径
 func (s *App) usersConfigPath() string {
 	return app.Root + "/server/clickhouse/config/users.d/default.yaml"
 }

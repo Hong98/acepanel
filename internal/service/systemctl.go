@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -70,103 +71,59 @@ func (s *SystemctlService) IsEnabled(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *SystemctlService) Enable(w http.ResponseWriter, r *http.Request) {
-	req, err := Bind[request.SystemctlService](r)
-	if err != nil {
-		Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	if err = systemctl.Enable(r.Context(), req.Service); err != nil {
-		Error(w, http.StatusInternalServerError, s.t.Get("failed to enable %s service: %v", req.Service, err))
-		return
-	}
-
-	s.log.Info(s.t.Get("service enabled"), slog.String("type", biz.OperationTypeSystem), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("service", req.Service))
-	Success(w, nil)
+	s.operate(w, r, systemctl.Enable, s.t.Get("service enabled"), func(service string, err error) string {
+		return s.t.Get("failed to enable %s service: %v", service, err)
+	})
 }
 
 func (s *SystemctlService) Disable(w http.ResponseWriter, r *http.Request) {
-	req, err := Bind[request.SystemctlService](r)
-	if err != nil {
-		Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	if err = systemctl.Disable(r.Context(), req.Service); err != nil {
-		Error(w, http.StatusInternalServerError, s.t.Get("failed to disable %s service: %v", req.Service, err))
-		return
-	}
-
-	s.log.Info(s.t.Get("service disabled"), slog.String("type", biz.OperationTypeSystem), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("service", req.Service))
-	Success(w, nil)
+	s.operate(w, r, systemctl.Disable, s.t.Get("service disabled"), func(service string, err error) string {
+		return s.t.Get("failed to disable %s service: %v", service, err)
+	})
 }
 
 func (s *SystemctlService) Restart(w http.ResponseWriter, r *http.Request) {
-	req, err := Bind[request.SystemctlService](r)
-	if err != nil {
-		Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	if err = systemctl.Restart(r.Context(), req.Service); err != nil {
-		Error(w, http.StatusInternalServerError, s.t.Get("failed to restart %s service: %v", req.Service, err))
-		return
-	}
-
-	s.log.Info(s.t.Get("service restarted"), slog.String("type", biz.OperationTypeSystem), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("service", req.Service))
-	Success(w, nil)
+	s.operate(w, r, systemctl.Restart, s.t.Get("service restarted"), func(service string, err error) string {
+		return s.t.Get("failed to restart %s service: %v", service, err)
+	})
 }
 
 func (s *SystemctlService) Reload(w http.ResponseWriter, r *http.Request) {
-	req, err := Bind[request.SystemctlService](r)
-	if err != nil {
-		Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	if err = systemctl.Reload(r.Context(), req.Service); err != nil {
-		Error(w, http.StatusInternalServerError, s.t.Get("failed to reload %s service: %v", req.Service, err))
-		return
-	}
-
-	s.log.Info(s.t.Get("service reloaded"), slog.String("type", biz.OperationTypeSystem), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("service", req.Service))
-	Success(w, nil)
+	s.operate(w, r, systemctl.Reload, s.t.Get("service reloaded"), func(service string, err error) string {
+		return s.t.Get("failed to reload %s service: %v", service, err)
+	})
 }
 
 func (s *SystemctlService) Start(w http.ResponseWriter, r *http.Request) {
-	req, err := Bind[request.SystemctlService](r)
-	if err != nil {
-		Error(w, http.StatusUnprocessableEntity, "%v", err)
-		return
-	}
-
-	if err = systemctl.Start(r.Context(), req.Service); err != nil {
-		Error(w, http.StatusInternalServerError, s.t.Get("failed to start %s service: %v", req.Service, err))
-		return
-	}
-
-	s.log.Info(s.t.Get("service started"), slog.String("type", biz.OperationTypeSystem), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("service", req.Service))
-	Success(w, nil)
+	s.operate(w, r, systemctl.Start, s.t.Get("service started"), func(service string, err error) string {
+		return s.t.Get("failed to start %s service: %v", service, err)
+	})
 }
 
 func (s *SystemctlService) Stop(w http.ResponseWriter, r *http.Request) {
+	s.operate(w, r, systemctl.Stop, s.t.Get("service stopped"), func(service string, err error) string {
+		return s.t.Get("failed to stop %s service: %v", service, err)
+	})
+}
+
+// operate 对服务执行 action 并记录操作日志
+func (s *SystemctlService) operate(w http.ResponseWriter, r *http.Request, action func(context.Context, string) error, done string, failed func(service string, err error) string) {
 	req, err := Bind[request.SystemctlService](r)
 	if err != nil {
 		Error(w, http.StatusUnprocessableEntity, "%v", err)
 		return
 	}
 
-	if err = systemctl.Stop(r.Context(), req.Service); err != nil {
-		Error(w, http.StatusInternalServerError, s.t.Get("failed to stop %s service: %v", req.Service, err))
+	if err = action(r.Context(), req.Service); err != nil {
+		Error(w, http.StatusInternalServerError, failed(req.Service, err))
 		return
 	}
 
-	s.log.Info(s.t.Get("service stopped"), slog.String("type", biz.OperationTypeSystem), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("service", req.Service))
+	s.log.Info(done, slog.String("type", biz.OperationTypeSystem), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("service", req.Service))
 	Success(w, nil)
 }
 
-// ClearLog 清空服务的运行日志。journald 的日志不按服务分开存，删不掉单个服务的：--rotate 与 --vacuum-time
-// 带上 -u 清的也是整机的（252 上实测过）。所以只记下清空的时刻，读日志时不再返回早于它的
+// ClearLog 记录清空时刻，journald 无法按服务删除
 func (s *SystemctlService) ClearLog(w http.ResponseWriter, r *http.Request) {
 	req, err := Bind[request.SystemctlService](r)
 	if err != nil {

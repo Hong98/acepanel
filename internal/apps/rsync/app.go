@@ -98,7 +98,7 @@ func (s *App) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 删模块与重启不跟随请求取消，否则配置已删而运行中的 rsyncd 仍在提供该模块
+	// 删除与重启须完整执行，不跟随请求取消
 	ctx := context.WithoutCancel(r.Context())
 	if err = io.Remove(s.modulePath(req.Name)); err != nil {
 		service.Error(w, http.StatusInternalServerError, "%v", err)
@@ -120,8 +120,7 @@ func (s *App) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *App) GetConfig(w http.ResponseWriter, r *http.Request) {
-	s.log.Info(s.t.Get("app config viewed"), slog.String("type", biz.OperationTypeApp), slog.Uint64("operator_id", biz.OperatorID(r.Context())), slog.String("app", "rsync"), slog.String("path", rsyncdConf))
-	common.ServeConfig(w, rsyncdConf)
+	common.ServeConfig(w, r, s.log, s.t, "rsync", rsyncdConf)
 }
 
 func (s *App) UpdateConfig(w http.ResponseWriter, r *http.Request) {
