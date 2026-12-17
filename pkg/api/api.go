@@ -32,7 +32,7 @@ func NewAPI(panelVersion, locale, endpoint string) *API {
 
 	client := resty.New()
 	client.SetRetryCount(3)
-	client.SetTimeout(10 * time.Second)
+	client.SetTimeout(30 * time.Second)
 	client.SetBaseURL(endpoint)
 	client.SetHeader(
 		"User-Agent",
